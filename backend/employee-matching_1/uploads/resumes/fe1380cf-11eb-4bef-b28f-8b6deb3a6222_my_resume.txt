@@ -1,3 +1,0 @@
-Curriculum Vitae
-Experience: 6 years Java Cloud Engineer
-Skills: Java, Spring Boot, Microservices, AWS

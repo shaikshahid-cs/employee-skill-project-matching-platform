@@ -17,8 +17,12 @@ public class JwtService {
     private final long expirationTime;
 
     public JwtService(
-            @Value("${jwt.secret:employee-matching-platform-secret-key-2026}") String secretKey,
+            @Value("${jwt.secret}") String secretKey,
             @Value("${jwt.expiration:3600000}") long expirationTime) {
+        if (secretKey == null || secretKey.getBytes(StandardCharsets.UTF_8).length < 32) {
+            throw new IllegalStateException(
+                    "jwt.secret (JWT_SECRET) must be set to at least 32 random characters");
+        }
         this.key = Keys.hmacShaKeyFor(secretKey.getBytes(StandardCharsets.UTF_8));
         this.expirationTime = expirationTime;
     }

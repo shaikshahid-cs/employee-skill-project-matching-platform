@@ -45,10 +45,12 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
         if (jwtService.isTokenValid(token)) {
             String email = jwtService.extractEmail(token);
-            String role = jwtService.extractRole(token);
 
             Optional<User> userOpt = userRepository.findByEmail(email);
-            if (userOpt.isPresent() && userOpt.get().isActive()) {
+            if (userOpt.isPresent() && userOpt.get().isActive() && userOpt.get().getRole() != null) {
+                // Take the role from the database, not the token, so a role change
+                // or account removal takes effect immediately.
+                String role = userOpt.get().getRole().name();
                 UsernamePasswordAuthenticationToken authentication =
                         new UsernamePasswordAuthenticationToken(
                                 email,
