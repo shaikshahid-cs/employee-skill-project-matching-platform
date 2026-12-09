@@ -66,6 +66,11 @@ public class ProjectSkillService {
     }
 
     public List<ProjectSkillResponse> getProjectSkills(Long projectId, Authentication authentication) {
+        User user = getAuthenticatedUser(authentication);
+        Project project = projectRepository.findById(projectId)
+                .orElseThrow(() -> new RuntimeException("Project not found"));
+        validateProjectOwnership(project, user);
+
         return projectSkillRepository.findByProjectId(projectId)
                 .stream()
                 .map(this::mapToResponse)

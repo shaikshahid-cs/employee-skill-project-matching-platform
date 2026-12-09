@@ -43,12 +43,7 @@ public class ProjectService {
 
         User user = getAuthenticatedUser(authentication);
 
-        Manager manager = managerRepository.findByUserId(user.getId())
-                .orElseGet(() -> {
-                    Manager m = new Manager();
-                    m.setUser(user);
-                    return managerRepository.save(m);
-                });
+        Manager manager = getManagerProfile(user);
 
         Project project = new Project();
         project.setManager(manager);
@@ -127,20 +122,24 @@ public class ProjectService {
     }
 
     public ProjectResponse getProjectById(Long id, Authentication authentication) {
+        User user = getAuthenticatedUser(authentication);
         Project project = projectRepository.findById(id)
                 .orElseThrow(() -> new RuntimeException("Project not found"));
+
+        boolean isManager = project.getManager().getUser().getId().equals(user.getId());
+        boolean isAdmin = user.getRole() == User.Role.ADMIN;
+
+        if (!isManager && !isAdmin) {
+            throw new RuntimeException("You are not authorized to view this project");
+        }
+
         return mapToResponse(project);
     }
 
     public List<ProjectResponse> getMyProjects(Authentication authentication) {
         User user = getAuthenticatedUser(authentication);
 
-        Manager manager = managerRepository.findByUserId(user.getId())
-                .orElseGet(() -> {
-                    Manager m = new Manager();
-                    m.setUser(user);
-                    return managerRepository.save(m);
-                });
+        Manager manager = getManagerProfile(user);
 
         return projectRepository.findByManagerId(manager.getId())
                 .stream()
@@ -192,6 +191,21 @@ public class ProjectService {
         project.setEducationMandatory(request.isEducationMandatory());
         project.setRequiredCertification(request.getRequiredCertification());
         project.setCertificationMandatory(request.isCertificationMandatory());
+    }
+
+    // Only users with the MANAGER role may own projects. Admins create managers
+    // (AdminService.createManager), so a missing profile is created on demand
+    // for real managers only, never for other roles.
+    private Manager getManagerProfile(User user) {
+        if (user.getRole() != User.Role.MANAGER) {
+            throw new RuntimeException("You are not authorized to manage projects");
+        }
+        return managerRepository.findByUserId(user.getId())
+                .orElseGet(() -> {
+                    Manager m = new Manager();
+                    m.setUser(user);
+                    return managerRepository.save(m);
+                });
     }
 
     private User getAuthenticatedUser(Authentication authentication) {

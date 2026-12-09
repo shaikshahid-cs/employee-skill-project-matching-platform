@@ -6,10 +6,15 @@ import com.employeematching.entity.User;
 import com.employeematching.repository.SkillAliasRepository;
 import com.employeematching.repository.SkillRepository;
 import com.employeematching.repository.UserRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 
+import java.security.SecureRandom;
+import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -21,16 +26,24 @@ public class DataInitializer implements CommandLineRunner {
     private final SkillAliasRepository skillAliasRepository;
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
+    private final String adminEmail;
+    private final String adminInitialPassword;
+
+    private static final Logger log = LoggerFactory.getLogger(DataInitializer.class);
 
     public DataInitializer(
             SkillRepository skillRepository,
             SkillAliasRepository skillAliasRepository,
             UserRepository userRepository,
-            PasswordEncoder passwordEncoder) {
+            PasswordEncoder passwordEncoder,
+            @Value("${app.admin.email:admin@matching.com}") String adminEmail,
+            @Value("${app.admin.initial-password:}") String adminInitialPassword) {
         this.skillRepository = skillRepository;
         this.skillAliasRepository = skillAliasRepository;
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
+        this.adminEmail = adminEmail;
+        this.adminInitialPassword = adminInitialPassword;
     }
 
     @Override
@@ -40,16 +53,35 @@ public class DataInitializer implements CommandLineRunner {
     }
 
     private void seedAdminUser() {
-        if (userRepository.findByEmail("admin@matching.com").isEmpty()) {
-            User admin = new User();
-            admin.setEmail("admin@matching.com");
-            admin.setPassword(passwordEncoder.encode("Admin@12345"));
-            admin.setFullName("System Administrator");
-            admin.setRole(User.Role.ADMIN);
-            admin.setActive(true);
-            admin.setMustChangePassword(false);
-            userRepository.save(admin);
+        if (userRepository.countByRole(User.Role.ADMIN) > 0) {
+            return;
         }
+
+        boolean generated = adminInitialPassword == null || adminInitialPassword.isBlank();
+        String password = generated ? generatePassword() : adminInitialPassword;
+
+        User admin = new User();
+        admin.setEmail(adminEmail.trim().toLowerCase());
+        admin.setPassword(passwordEncoder.encode(password));
+        admin.setFullName("System Administrator");
+        admin.setRole(User.Role.ADMIN);
+        admin.setActive(true);
+        // Force a change on first login so the bootstrap password never stays in use.
+        admin.setMustChangePassword(true);
+        userRepository.save(admin);
+
+        if (generated) {
+            log.warn("Created first admin account {} with one-time password: {} (you must change it at first login)",
+                    admin.getEmail(), password);
+        } else {
+            log.info("Created first admin account {} from ADMIN_INITIAL_PASSWORD", admin.getEmail());
+        }
+    }
+
+    private static String generatePassword() {
+        byte[] bytes = new byte[18];
+        new SecureRandom().nextBytes(bytes);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
     }
 
     private void seedSkillsAndAliases() {
