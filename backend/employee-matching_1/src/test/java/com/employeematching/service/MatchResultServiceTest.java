@@ -82,6 +82,34 @@ class MatchResultServiceTest {
     }
 
     @Test
+    void myMatchesAreRecalculatedInsteadOfReadFromStaleRows() {
+        Employee me = employee("me@test.com", true);
+        when(employeeRepository.findByUserId(me.getUser().getId())).thenReturn(Optional.of(me));
+        project.setStatus("OPEN");
+        when(projectRepository.findByStatus("OPEN")).thenReturn(List.of(project));
+
+        Project closed = new Project();
+        closed.setId(nextId++);
+        closed.setTitle("Old project");
+        closed.setStatus("CLOSED");
+
+        MatchResult staleOpen = new MatchResult();
+        staleOpen.setEmployee(me);
+        staleOpen.setProject(project);
+        staleOpen.setMatchScore(10.0);
+        MatchResult staleClosed = new MatchResult();
+        staleClosed.setEmployee(me);
+        staleClosed.setProject(closed);
+        staleClosed.setMatchScore(10.0);
+        when(matchResultRepository.findByEmployeeId(me.getId())).thenReturn(List.of(staleOpen, staleClosed));
+
+        List<MatchResultResponse> results = service.getMyMatchResults(new UsernamePasswordAuthenticationToken("me@test.com", null));
+
+        assertThat(results).hasSize(2);
+        assertThat(results).allSatisfy(r -> assertThat(r.getMatchScore()).isGreaterThan(10.0));
+    }
+
+    @Test
     void oldGeneralDomainPlaceholderIsNotARequirement() {
         project.setRequiredDomain("General");
         project.setDomainMandatory(true);

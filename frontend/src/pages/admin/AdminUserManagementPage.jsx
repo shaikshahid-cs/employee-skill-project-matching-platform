@@ -85,6 +85,7 @@ export default function AdminUserManagementPage() {
     e.preventDefault();
     setFormSubmitting(true);
     setError('');
+    setSuccessMsg('');
     try {
       const res = await adminApi.createEmployee(empForm);
       setIsEmployeeModalOpen(false);
@@ -121,6 +122,7 @@ export default function AdminUserManagementPage() {
     e.preventDefault();
     setFormSubmitting(true);
     setError('');
+    setSuccessMsg('');
     try {
       const res = await adminApi.createManager(mgrForm);
       setIsManagerModalOpen(false);
@@ -150,6 +152,7 @@ export default function AdminUserManagementPage() {
   const handleToggleStatus = async (user) => {
     try {
       setError('');
+      setSuccessMsg('');
       await adminApi.toggleUserStatus(user.id, !user.active);
       setSuccessMsg(`User ${user.name} status updated.`);
       reload();
@@ -169,6 +172,8 @@ export default function AdminUserManagementPage() {
     e.preventDefault();
     if (!selectedUser) return;
     setFormSubmitting(true);
+    setError('');
+    setSuccessMsg('');
     try {
       const result = await adminApi.resetPassword(selectedUser.id, newPassword.trim() || undefined);
       setIsResetModalOpen(false);
@@ -194,6 +199,7 @@ export default function AdminUserManagementPage() {
     }
     try {
       setError('');
+      setSuccessMsg('');
       await adminApi.deleteUser(user.id);
       setSuccessMsg(`User ${user.name} deleted.`);
       reload();

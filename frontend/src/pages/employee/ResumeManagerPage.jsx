@@ -363,7 +363,7 @@ export default function ResumeManagerPage() {
                               min="0"
                               className="form-input"
                               style={{ padding: '0.2rem 0.5rem', fontSize: '0.8rem', width: '70px' }}
-                              value={s.yearsOfExperience || 1}
+                              value={s.yearsOfExperience ?? 0}
                               onChange={(e) => updateExtractedSkill(idx, 'yearsOfExperience', parseFloat(e.target.value) || 0)}
                             />
                           </td>

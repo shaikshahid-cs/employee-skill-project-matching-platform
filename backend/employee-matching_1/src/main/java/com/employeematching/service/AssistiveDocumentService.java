@@ -141,24 +141,15 @@ public class AssistiveDocumentService {
 
         // 6. Education extraction
         List<ExtractedEducation> educationList = new ArrayList<>();
-        Pattern degreePattern = Pattern.compile("(?i)\\b(B\\.Tech|Bachelor of Technology|B\\.E\\.|Bachelor of Engineering|B\\.S\\.|Bachelor of Science|M\\.S\\.|Master of Science|M\\.Tech|Master of Technology|MBA|PhD|Doctor of Philosophy)\\b(?:\\s+(?:in|of)\\s+([A-Za-z\\s]+))?");
+        // The field of study must stay on the degree's line, or it swallows the next line.
+        Pattern degreePattern = Pattern.compile("(?i)\\b(B\\.Tech|Bachelor of Technology|B\\.E\\.|Bachelor of Engineering|B\\.S\\.|Bachelor of Science|M\\.S\\.|Master of Science|M\\.Tech|Master of Technology|MBA|PhD|Doctor of Philosophy)\\b(?:[ \\t]+(?:in|of)[ \\t]+([A-Za-z \\t]+))?");
         Matcher degMatcher = degreePattern.matcher(normalizedText);
         while (degMatcher.find()) {
             String degree = degMatcher.group(1).trim();
             String field = degMatcher.group(2) != null ? firstLine(degMatcher.group(2)) : null;
             String level = inferDegreeLevel(degree);
 
-            // Attempt to find nearby graduation year
-            Integer gradYear = null;
-            Pattern yearPattern = Pattern.compile("\\b(20[0-2][0-9]|19[89][0-9])\\b");
-            int start = Math.max(0, degMatcher.start() - 100);
-            int end = Math.min(normalizedText.length(), degMatcher.end() + 100);
-            Matcher ym = yearPattern.matcher(normalizedText.substring(start, end));
-            if (ym.find()) {
-                try {
-                    gradYear = Integer.parseInt(ym.group());
-                } catch (Exception ignored) {}
-            }
+            Integer gradYear = findGraduationYear(normalizedText, degMatcher.start(), degMatcher.end(), degreePattern);
 
             String institution = findInstitutionNear(normalizedText, degMatcher.start(), degMatcher.end());
             educationList.add(new ExtractedEducation(degree, level, field, institution, gradYear, "MEDIUM"));
@@ -191,10 +182,24 @@ public class AssistiveDocumentService {
             boolean isCurrent = !Character.isDigit(endDateStr.charAt(0));
             String endDate = isCurrent ? null : endDateStr;
 
+            // Look at the date line first, then the two lines above it (resumes often stack
+            // "Role / Company / Dates"), then the line below.
             String[] context = surroundingLines(normalizedText, expMatcher.start(), expMatcher.end());
-            Matcher roleNear = rolePattern.matcher(String.join("\n", context));
-            String roleTitle = roleNear.find() ? roleNear.group() : null;
-            String company = guessCompany(context, expMatcher.group(), roleTitle);
+            List<String> above = linesAbove(normalizedText, expMatcher.start(), 2);
+            List<String> nearby = new ArrayList<>();
+            nearby.add(context[1]);
+            nearby.addAll(above);
+            nearby.add(context[2]);
+
+            String roleTitle = null;
+            for (String line : nearby) {
+                Matcher roleNear = rolePattern.matcher(line);
+                if (roleNear.find()) {
+                    roleTitle = roleNear.group();
+                    break;
+                }
+            }
+            String company = guessCompany(nearby, expMatcher.group(), roleTitle);
 
             // Domain, technologies and responsibilities can't be read reliably, so they
             // are left empty rather than filled with made-up values.
@@ -368,10 +373,9 @@ public class AssistiveDocumentService {
         // being filled with a default the matcher would then enforce.
         if (roleMatcher.find()) {
             preview.setRequiredRole(roleMatcher.group());
-            preview.setTitle(roleMatcher.group() + " Project");
-        } else {
-            preview.setTitle("Engineering Project");
         }
+        // A job description usually opens with its title; use that rather than inventing one.
+        preview.setTitle(firstLine(rawText.replaceAll("\\r", "").replaceFirst("^\\s+", "")));
 
         // 2. Experience required extraction
         Pattern expPattern = Pattern.compile("(?i)(\\d+(?:\\.\\d+)?)\\+?\\s*(?:years?|yrs?)(?:\\s+of)?\\s+(?:experience|exp)");
@@ -519,6 +523,11 @@ public class AssistiveDocumentService {
             Pattern.compile("(?i)(nice to have|good to have|preferred|optional|bonus|\\ba plus\\b|\\bis a plus\\b)");
     private static final Pattern INSTITUTION_WORDS =
             Pattern.compile("(?i)\\b(university|college|institute|school|academy|polytechnic|iit|nit)\\b");
+    private static final Pattern YEAR = Pattern.compile("\\b(20[0-3][0-9]|19[89][0-9])\\b");
+    private static final Pattern DATE_RANGE =
+            Pattern.compile("(?i)\\b(?:19[89]|20[0-3])[0-9]\\s*(?:-|–|—|to)\\s*(?:present|current|now|(?:19[89]|20[0-3])[0-9])\\b");
+    private static final Pattern SECTION_HEADING = Pattern.compile(
+            "(?i)(professional\\s+)?(experience|work\\s+(experience|history)|employment(\\s+history)?|education|skills|projects|summary|profile|certifications?)\\s*:?");
     private static final Pattern MONTHS =
             Pattern.compile("(?i)\\b(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\\.?\\b");
 
@@ -578,9 +587,9 @@ public class AssistiveDocumentService {
     }
 
     /** Picks the company name from the date line or the lines next to it; null if unclear. */
-    private static String guessCompany(String[] context, String dateText, String roleTitle) {
-        String[] order = {context[1], context[0], context[2]};
-        for (String candidate : order) {
+    private static String guessCompany(List<String> lines, String dateText, String roleTitle) {
+        for (String candidate : lines) {
+            if (SECTION_HEADING.matcher(candidate.trim()).matches()) continue;
             String c = candidate.replace(dateText, " ");
             if (roleTitle != null) {
                 c = c.replaceAll("(?i)" + Pattern.quote(roleTitle), " ");
@@ -595,6 +604,55 @@ public class AssistiveDocumentService {
                     && !c.contains("@") && c.split(" ").length <= 8 && !c.endsWith(".")) {
                 return c;
             }
+        }
+        return null;
+    }
+
+    /** Up to {@code count} non-blank lines above the line holding {@code start}, nearest first. */
+    private static List<String> linesAbove(String text, int start, int count) {
+        List<String> result = new ArrayList<>();
+        int p = text.lastIndexOf('\n', Math.max(0, start - 1));
+        while (p > 0 && result.size() < count) {
+            int ps = text.lastIndexOf('\n', p - 1) + 1;
+            String line = text.substring(ps, p).trim();
+            if (!line.isEmpty()) result.add(line);
+            p = ps - 1;
+        }
+        return result;
+    }
+
+    /** Up to {@code count} non-blank lines below the line holding {@code end}, nearest first. */
+    private static List<String> linesBelow(String text, int end, int count) {
+        List<String> result = new ArrayList<>();
+        int n = text.indexOf('\n', end);
+        while (n >= 0 && n < text.length() && result.size() < count) {
+            int ne = text.indexOf('\n', n + 1);
+            if (ne < 0) ne = text.length();
+            String line = text.substring(n + 1, ne).trim();
+            if (!line.isEmpty()) result.add(line);
+            n = ne;
+        }
+        return result;
+    }
+
+    /**
+     * The year on the degree's line, else on the next two lines (stopping at the next degree),
+     * else on the line above unless that line is a date range from a job.
+     */
+    private static Integer findGraduationYear(String text, int start, int end, Pattern degreePattern) {
+        String[] context = surroundingLines(text, start, end);
+        List<String> candidates = new ArrayList<>();
+        candidates.add(context[1]);
+        for (String line : linesBelow(text, end, 2)) {
+            if (degreePattern.matcher(line).find()) break;
+            candidates.add(line);
+        }
+        if (!DATE_RANGE.matcher(context[0]).find()) {
+            candidates.add(context[0]);
+        }
+        for (String line : candidates) {
+            Matcher ym = YEAR.matcher(line);
+            if (ym.find()) return Integer.parseInt(ym.group());
         }
         return null;
     }

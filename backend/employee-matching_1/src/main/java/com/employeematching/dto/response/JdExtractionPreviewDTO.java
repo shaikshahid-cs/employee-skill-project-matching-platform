@@ -36,11 +36,11 @@ public class JdExtractionPreviewDTO {
         public ExtractedJdSkill() {
         }
 
-        public ExtractedJdSkill(String skillName, int minProficiency, int importance, boolean isMandatory, String confidence) {
+        public ExtractedJdSkill(String skillName, int minProficiency, int importance, boolean mandatory, String confidence) {
             this.skillName = skillName;
             this.minProficiency = minProficiency;
             this.importance = importance;
-            this.isMandatory = isMandatory;
+            this.isMandatory = mandatory;
             this.confidence = confidence;
         }
 

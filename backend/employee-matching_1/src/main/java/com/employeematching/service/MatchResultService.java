@@ -107,15 +107,30 @@ public class MatchResultService {
                 .toList();
     }
 
+    /**
+     * Recalculates against every open project and every project already scored, so the
+     * page reflects profile changes (new skills, a resume import) instead of old rows.
+     */
+    @Transactional
     public List<MatchResultResponse> getMyMatchResults(Authentication authentication) {
         User user = getAuthenticatedUser(authentication);
 
         Employee employee = employeeRepository.findByUserId(user.getId())
                 .orElseThrow(() -> new RuntimeException("Employee profile not found"));
 
-        return matchResultRepository.findByEmployeeId(employee.getId())
-                .stream()
-                .map(this::mapToResponse)
+        Map<Long, Project> projects = new LinkedHashMap<>();
+        for (Project p : projectRepository.findByStatus("OPEN")) {
+            projects.put(p.getId(), p);
+        }
+        for (MatchResult r : matchResultRepository.findByEmployeeId(employee.getId())) {
+            if (r.getProject() != null) {
+                projects.putIfAbsent(r.getProject().getId(), r.getProject());
+            }
+        }
+
+        Map<Long, List<SkillAlias>> aliasesBySkill = loadAliasesBySkill();
+        return projects.values().stream()
+                .map(project -> performMatchCalculation(employee, project, aliasesBySkill))
                 .sorted((a, b) -> Double.compare(b.getMatchScore(), a.getMatchScore()))
                 .toList();
     }

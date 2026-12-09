@@ -360,7 +360,7 @@ export default function EmployeeQualificationsPage() {
                     </h4>
                     <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>{cert.issuingOrganization}</p>
                     <p style={{ fontSize: '0.8rem', color: 'var(--text-dim)', marginTop: '0.2rem' }}>
-                      Issued: {cert.issueDate} {cert.expiryDate ? `| Expires: ${cert.expiryDate}` : '| Never expires'}
+                      Issued: {cert.issueDate || 'Not stated'} {cert.expiryDate ? `| Expires: ${cert.expiryDate}` : '| Never expires'}
                     </p>
                     {cert.credentialId && (
                       <p style={{ fontSize: '0.75rem', color: 'var(--text-dim)', marginTop: '0.1rem' }}>

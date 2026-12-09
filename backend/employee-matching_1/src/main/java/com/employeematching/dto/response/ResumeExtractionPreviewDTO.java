@@ -179,13 +179,13 @@ public class ResumeExtractionPreviewDTO {
         }
 
         public ExtractedExperience(String company, String roleTitle, String startDate, String endDate,
-                                   boolean isCurrent, String domain, String technologiesUsed,
+                                   boolean current, String domain, String technologiesUsed,
                                    String responsibilitiesSummary, String confidence) {
             this.company = company;
             this.roleTitle = roleTitle;
             this.startDate = startDate;
             this.endDate = endDate;
-            this.isCurrent = isCurrent;
+            this.isCurrent = current;
             this.domain = domain;
             this.technologiesUsed = technologiesUsed;
             this.responsibilitiesSummary = responsibilitiesSummary;

@@ -103,6 +103,74 @@ class AssistiveDocumentServiceTest {
     }
 
     @Test
+    void stackedLayoutKeepsEachValueOnItsOwnLine() {
+        String text = """
+                Priya Sharma
+                EXPERIENCE
+                Backend Developer
+                Acme Payments Ltd
+                Jan 2020 - Present
+                Built payment services in Java.
+                Globex Corp
+                Software Engineer
+                2016 - 2019
+                EDUCATION
+                Bachelor of Technology in Computer Science
+                Example Institute of Technology
+                2019
+                """;
+        ResumeExtractionPreviewDTO p = service.parseResumeFromText(text);
+
+        assertThat(p.getExperience()).hasSize(2);
+        assertThat(p.getExperience().get(0).getRoleTitle()).isEqualTo("Backend Developer");
+        assertThat(p.getExperience().get(0).getCompany()).isEqualTo("Acme Payments Ltd");
+        assertThat(p.getExperience().get(1).getRoleTitle()).isEqualTo("Software Engineer");
+        assertThat(p.getExperience().get(1).getCompany()).isEqualTo("Globex Corp");
+
+        assertThat(p.getEducation()).hasSize(1);
+        var edu = p.getEducation().get(0);
+        assertThat(edu.getFieldOfStudy()).isEqualTo("Computer Science");
+        assertThat(edu.getInstitution()).isEqualTo("Example Institute of Technology");
+        assertThat(edu.getGraduationYear()).isEqualTo(2019);
+    }
+
+    @Test
+    void previewSurvivesJsonRoundTripSoItCanBeApplied() {
+        ResumeExtractionPreviewDTO p = service.parseResumeFromText("""
+                Priya Sharma
+                Backend Developer
+                Skills: Java, Docker
+                Acme Payments | Backend Developer | Jan 2019 - Present
+                B.Tech in Computer Engineering, 2016
+                AWS Certified Developer
+                """);
+        var mapper = tools.jackson.databind.json.JsonMapper.builder().build();
+        String json = mapper.writeValueAsString(p);
+
+        ResumeExtractionPreviewDTO back = mapper.readValue(json, ResumeExtractionPreviewDTO.class);
+
+        assertThat(back.getExperience()).hasSize(1);
+        assertThat(back.getExperience().get(0).isCurrent()).isTrue();
+        assertThat(back.getSkills()).hasSize(2);
+    }
+
+    @Test
+    void jdPreviewSurvivesJsonRoundTripSoItCanBeApplied() {
+        JdExtractionPreviewDTO p = service.parseJdFromText("""
+                Backend Developer
+                Required: Java, Docker
+                Kubernetes is a plus
+                """);
+        var mapper = tools.jackson.databind.json.JsonMapper.builder().build();
+
+        JdExtractionPreviewDTO back = mapper.readValue(mapper.writeValueAsString(p), JdExtractionPreviewDTO.class);
+
+        assertThat(back.getSkills()).extracting(JdExtractionPreviewDTO.ExtractedJdSkill::isMandatory)
+                .containsExactlyElementsOf(p.getSkills().stream().map(JdExtractionPreviewDTO.ExtractedJdSkill::isMandatory).toList());
+        assertThat(back.getSkills()).anyMatch(JdExtractionPreviewDTO.ExtractedJdSkill::isMandatory);
+    }
+
+    @Test
     void unknownEducationFieldsStayEmpty() {
         ResumeExtractionPreviewDTO p = service.parseResumeFromText("Some Person\nMBA\n");
         assertThat(p.getEducation()).hasSize(1);
@@ -134,6 +202,15 @@ class AssistiveDocumentServiceTest {
         assertThat(p.getRequiredDomain()).isNull();
         assertThat(p.getMinExperienceYears()).isNull();
         assertThat(p.getRequiredDegreeField()).isNull();
+        // The title is the document's first line, not a made-up "Engineering Project".
+        assertThat(p.getTitle()).isEqualTo("We are hiring for a new platform team.");
+    }
+
+    @Test
+    void jdTitleIsTheFirstLineAndNeverInvented() {
+        assertThat(service.parseJdFromText("\n\nSenior Backend Developer - Payments\nJava required").getTitle())
+                .isEqualTo("Senior Backend Developer - Payments");
+        assertThat(service.parseJdFromText("   \n").getTitle()).isNull();
     }
 
     @Test

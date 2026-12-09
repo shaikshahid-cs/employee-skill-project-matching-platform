@@ -59,7 +59,7 @@ export default function EmployeeMatchesPage() {
     <div>
       <div className="page-header">
         <h1>Automated Match Results</h1>
-        <p>Deterministic 5-factor match score calculation based on your profile skills, experience, and certifications.</p>
+        <p>Deterministic 6-dimension match score based on your skills, experience, role, education, certifications and domain.</p>
       </div>
 
       {error && (

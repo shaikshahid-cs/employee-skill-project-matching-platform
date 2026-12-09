@@ -210,7 +210,8 @@ export default function ProjectDetailsPage() {
     if (!jdPreview) return;
     try {
       setExtractingJd(true);
-      await documentApi.applyJobDescription(projectId, jdPreview);
+      // Keep the project's own title; the proposal shown to the manager does not include one.
+      await documentApi.applyJobDescription(projectId, { ...jdPreview, title: null });
       setSuccess('Job description requirements applied to project!');
       setIsJdModalOpen(false);
       setJdPreview(null);
