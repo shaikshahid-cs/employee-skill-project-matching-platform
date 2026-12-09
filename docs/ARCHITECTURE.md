@@ -1,32 +1,12 @@
-# Employee Matching Platform
+# Architecture
 
-An internal web application that matches employees to projects. Employees keep a profile of skills, education, certifications and work history (typed in, or pre-filled from an uploaded resume). Managers create projects with requirements (typed in, or pre-filled from a job description) and get every active employee ranked against them, with an explanation of each score. Admins create the accounts.
+Design notes for the Employee Matching Platform. For what it does and how to run it, see the
+[README](../README.md).
 
-## Running it locally
+Tables are created and updated automatically at startup (`ddl-auto=update`), and a starter skill
+catalogue is seeded.
 
-Requirements: Java 21+, Node.js 20+, MySQL 8 with a database named `employee_matching_1`.
-
-1. **Backend secrets.** Copy `backend/employee-matching_1/.env.example` to `backend/employee-matching_1/.env` and fill it in:
-   - `DB_PASSWORD`: your MySQL password (`DB_URL` and `DB_USERNAME` have defaults).
-   - `JWT_SECRET`: at least 32 random characters. The backend refuses to start without it.
-   - `ADMIN_INITIAL_PASSWORD` (optional): only used the first time, when no admin exists. Leave it blank and a one-time password is generated and printed in the startup log. The first admin must change it at first login.
-
-   `.env` is git-ignored. Environment variables with the same names work too.
-2. **Start the backend** (port 8080). From the repository root:
-   ```
-   npm run dev:backend
-   ```
-   Tables are created and updated automatically (`ddl-auto=update`), and a starter skill catalog is seeded.
-3. **Start the frontend** (port 5173, proxies `/api` to 8080):
-   ```
-   cd frontend
-   npm install
-   npm run dev
-   ```
-
-Tests: `mvnw test` in `backend/employee-matching_1` (the `contextLoads` test needs MySQL and `.env`), and `npm run lint` in `frontend`.
-
-## Architecture
+## Overview
 
 ```mermaid
 graph TD
@@ -42,7 +22,7 @@ graph TD
     Services -->|Spring Data JPA| DB
 ```
 
-- **Backend** (`backend/employee-matching_1`): Java 21, Spring Boot 4.1, Spring Security with stateless JWT (jjwt 0.12), BCrypt passwords, Spring Data JPA on MySQL, Apache Tika 3.2 for reading uploaded documents.
+- **Backend** (`backend`): Java 21, Spring Boot 4.1, Spring Security with stateless JWT (jjwt 0.12), BCrypt passwords, Spring Data JPA on MySQL, Apache Tika 3.2 for reading uploaded documents.
 - **Frontend** (`frontend`): React 19, Vite 8, React Router 7 with role-guarded layouts per portal, an Axios client that attaches the token and logs the user out on a 401, plain CSS.
 
 ## Data model
