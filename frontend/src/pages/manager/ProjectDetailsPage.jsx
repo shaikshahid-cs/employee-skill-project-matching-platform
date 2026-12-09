@@ -1,9 +1,16 @@
 import { useState, useEffect } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import {
-  Briefcase, Building, MapPin, Plus, Trash2, Cpu, Users,
-  AlertCircle, CheckCircle2, Award, Eye, UserPlus, Filter,
-  ShieldCheck, UploadCloud, ArrowLeft
+  Plus,
+  Trash2,
+  Cpu,
+  Users,
+  AlertCircle,
+  CheckCircle2,
+  Eye,
+  UserPlus,
+  UploadCloud,
+  ArrowLeft,
 } from 'lucide-react';
 import Card from '../../components/ui/Card';
 import Badge from '../../components/ui/Badge';
@@ -24,7 +31,7 @@ export default function ProjectDetailsPage() {
   const [candidates, setCandidates] = useState([]);
 
   const [loading, setLoading] = useState(true);
-  const [loadingCandidates, setLoadingCandidates] = useState(false);
+  const [loadingCandidates, setLoadingCandidates] = useState(true);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
 
@@ -61,41 +68,54 @@ export default function ProjectDetailsPage() {
   const [extractingJd, setExtractingJd] = useState(false);
   const [jdPreview, setJdPreview] = useState(null);
 
-  const fetchProjectData = async () => {
-    try {
-      setLoading(true);
-      const [projData, skillsData, assignData] = await Promise.allSettled([
-        projectApi.getProjectById(projectId),
-        projectSkillApi.getSkillsForProject(projectId),
-        projectApi.getProjectAssignments(projectId),
-      ]);
-
-      if (projData.status === 'fulfilled') setProject(projData.value);
-      if (skillsData.status === 'fulfilled') setSkills(Array.isArray(skillsData.value) ? skillsData.value : []);
-      if (assignData.status === 'fulfilled') setAssignments(Array.isArray(assignData.value) ? assignData.value : []);
-    } catch (err) {
-      setError(err?.response?.data?.message || err.message || 'Failed to load project details.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const fetchCandidates = async () => {
-    try {
-      setLoadingCandidates(true);
-      const data = await matchingApi.getCandidatesForProject(projectId);
-      setCandidates(Array.isArray(data) ? data : []);
-    } catch (err) {
-      setError(err?.response?.data?.message || err.message || 'Failed to calculate candidate matches.');
-    } finally {
-      setLoadingCandidates(false);
-    }
+  // Bumped after every change; each reload re-runs the matching effect below it.
+  const [projectKey, setProjectKey] = useState(0);
+  const [candidatesKey, setCandidatesKey] = useState(0);
+  const reloadProject = () => setProjectKey((k) => k + 1);
+  const refreshCandidates = () => {
+    setLoadingCandidates(true);
+    setCandidatesKey((k) => k + 1);
   };
 
   useEffect(() => {
-    fetchProjectData();
-    fetchCandidates();
-  }, [projectId]);
+    let cancelled = false;
+    Promise.allSettled([
+      projectApi.getProjectById(projectId),
+      projectSkillApi.getSkillsForProject(projectId),
+      projectApi.getProjectAssignments(projectId),
+    ]).then(([projData, skillsData, assignData]) => {
+      if (cancelled) return;
+      if (projData.status === 'fulfilled') {
+        setProject(projData.value);
+      } else {
+        // e.g. the project was deleted or belongs to another manager
+        setError(projData.reason?.message || 'Failed to load project details.');
+      }
+      if (skillsData.status === 'fulfilled') setSkills(Array.isArray(skillsData.value) ? skillsData.value : []);
+      if (assignData.status === 'fulfilled') setAssignments(Array.isArray(assignData.value) ? assignData.value : []);
+      setLoading(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId, projectKey]);
+
+  useEffect(() => {
+    let cancelled = false;
+    matchingApi.getCandidatesForProject(projectId)
+      .then((data) => {
+        if (!cancelled) setCandidates(Array.isArray(data) ? data : []);
+      })
+      .catch((err) => {
+        if (!cancelled) setError(err?.response?.data?.message || err.message || 'Failed to calculate candidate matches.');
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingCandidates(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId, candidatesKey]);
 
   // Skill Management
   const handleAddSkill = async (e) => {
@@ -114,8 +134,8 @@ export default function ProjectDetailsPage() {
       setSuccess(`Skill "${newSkillName}" added to project requirements.`);
       setIsSkillModalOpen(false);
       setNewSkillName('');
-      fetchProjectData();
-      fetchCandidates(); // Re-run matching
+      reloadProject();
+      refreshCandidates(); // Re-run matching
     } catch (err) {
       setError(err?.response?.data?.message || err.message || 'Failed to add skill.');
     } finally {
@@ -128,8 +148,8 @@ export default function ProjectDetailsPage() {
     try {
       await projectSkillApi.deleteSkillFromProject(projectId, skillId);
       setSuccess(`Skill "${name}" removed.`);
-      fetchProjectData();
-      fetchCandidates();
+      reloadProject();
+      refreshCandidates();
     } catch (err) {
       setError(err?.response?.data?.message || err.message || 'Failed to remove skill.');
     }
@@ -152,7 +172,7 @@ export default function ProjectDetailsPage() {
       setSuccess(`Employee ${candidateToAssign.employeeName} assigned to project as "${assignedRole}"!`);
       setIsAssignModalOpen(false);
       setCandidateToAssign(null);
-      fetchProjectData();
+      reloadProject();
     } catch (err) {
       setError(err?.response?.data?.message || err.message || 'Failed to assign candidate.');
     } finally {
@@ -165,7 +185,7 @@ export default function ProjectDetailsPage() {
     try {
       await projectApi.unassignEmployee(projectId, employeeId);
       setSuccess(`${employeeName} unassigned successfully.`);
-      fetchProjectData();
+      reloadProject();
     } catch (err) {
       setError(err?.response?.data?.message || err.message || 'Failed to unassign member.');
     }
@@ -195,8 +215,8 @@ export default function ProjectDetailsPage() {
       setIsJdModalOpen(false);
       setJdPreview(null);
       setJdFile(null);
-      fetchProjectData();
-      fetchCandidates();
+      reloadProject();
+      refreshCandidates();
     } catch (err) {
       setError(err?.response?.data?.message || err.message || 'Failed to apply JD to project.');
     } finally {
@@ -230,11 +250,11 @@ export default function ProjectDetailsPage() {
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '1rem' }}>
           <div>
             <h1 style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
-              <span>{project?.title || 'Project Details'}</span>
+              <span>{project?.title || (loading ? 'Loading project...' : 'Project Details')}</span>
               <Badge variant={project?.status === 'OPEN' ? 'emerald' : 'slate'}>{project?.status || 'OPEN'}</Badge>
             </h1>
             <p style={{ marginTop: '0.35rem' }}>
-              Role: <strong>{project?.requiredRole}</strong> &bull; Domain: <strong>{project?.requiredDomain}</strong> &bull; Work Mode: <strong>{project?.workMode || 'Remote'}</strong>
+              Role: <strong>{project?.requiredRole || 'Any'}</strong> &bull; Domain: <strong>{project?.requiredDomain || 'Any'}</strong> &bull; Work Mode: <strong>{project?.workMode || 'Remote'}</strong>
             </p>
           </div>
 
@@ -562,7 +582,7 @@ export default function ProjectDetailsPage() {
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1rem' }}>
               <div style={{ padding: '1rem', background: 'var(--bg-surface)', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)' }}>
                 <span style={{ fontSize: '0.75rem', color: 'var(--text-dim)', textTransform: 'uppercase' }}>Required Role</span>
-                <p style={{ fontWeight: 600, color: 'var(--text-main)', marginTop: '0.25rem' }}>{project?.requiredRole}</p>
+                <p style={{ fontWeight: 600, color: 'var(--text-main)', marginTop: '0.25rem' }}>{project?.requiredRole || 'Any'}</p>
                 <div style={{ marginTop: '0.5rem' }}>
                   {project?.isRoleMandatory ? <Badge variant="rose">🔒 Mandatory</Badge> : <Badge variant="slate">Preferred</Badge>}
                 </div>
@@ -570,7 +590,7 @@ export default function ProjectDetailsPage() {
 
               <div style={{ padding: '1rem', background: 'var(--bg-surface)', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)' }}>
                 <span style={{ fontSize: '0.75rem', color: 'var(--text-dim)', textTransform: 'uppercase' }}>Required Domain</span>
-                <p style={{ fontWeight: 600, color: 'var(--text-main)', marginTop: '0.25rem' }}>{project?.requiredDomain}</p>
+                <p style={{ fontWeight: 600, color: 'var(--text-main)', marginTop: '0.25rem' }}>{project?.requiredDomain || 'Any'}</p>
                 <div style={{ marginTop: '0.5rem' }}>
                   {project?.isDomainMandatory ? <Badge variant="rose">🔒 Mandatory</Badge> : <Badge variant="slate">Preferred</Badge>}
                 </div>
@@ -578,7 +598,7 @@ export default function ProjectDetailsPage() {
 
               <div style={{ padding: '1rem', background: 'var(--bg-surface)', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)' }}>
                 <span style={{ fontSize: '0.75rem', color: 'var(--text-dim)', textTransform: 'uppercase' }}>Min Experience</span>
-                <p style={{ fontWeight: 600, color: 'var(--text-main)', marginTop: '0.25rem' }}>{project?.minExperienceYears} Years</p>
+                <p style={{ fontWeight: 600, color: 'var(--text-main)', marginTop: '0.25rem' }}>{project?.minExperienceYears ?? 0} Years</p>
                 <div style={{ marginTop: '0.5rem' }}>
                   {project?.isExperienceMandatory ? <Badge variant="rose">🔒 Mandatory</Badge> : <Badge variant="slate">Preferred</Badge>}
                 </div>
@@ -807,9 +827,9 @@ export default function ProjectDetailsPage() {
               <h4 style={{ fontSize: '0.95rem', fontWeight: 600, color: 'var(--text-main)', marginBottom: '0.5rem' }}>
                 Extracted Proposal
               </h4>
-              <p style={{ fontSize: '0.825rem', color: 'var(--text-muted)' }}><strong>Role:</strong> {jdPreview.requiredRole}</p>
-              <p style={{ fontSize: '0.825rem', color: 'var(--text-muted)' }}><strong>Domain:</strong> {jdPreview.requiredDomain}</p>
-              <p style={{ fontSize: '0.825rem', color: 'var(--text-muted)' }}><strong>Min Experience:</strong> {jdPreview.minExperienceYears} yrs</p>
+              <p style={{ fontSize: '0.825rem', color: 'var(--text-muted)' }}><strong>Role:</strong> {jdPreview.requiredRole || 'Not stated'}</p>
+              <p style={{ fontSize: '0.825rem', color: 'var(--text-muted)' }}><strong>Domain:</strong> {jdPreview.requiredDomain || 'Not stated'}</p>
+              <p style={{ fontSize: '0.825rem', color: 'var(--text-muted)' }}><strong>Min Experience:</strong> {jdPreview.minExperienceYears != null ? `${jdPreview.minExperienceYears} yrs` : 'Not stated'}</p>
               <p style={{ fontSize: '0.825rem', color: 'var(--text-muted)' }}><strong>Skills:</strong> {jdPreview.skills?.map(s => s.skillName).join(', ')}</p>
 
               <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '1rem' }}>

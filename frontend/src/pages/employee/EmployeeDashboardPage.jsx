@@ -1,8 +1,13 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  User, Award, Clock, Briefcase, ChevronRight, AlertCircle,
-  CheckCircle2, ArrowUpRight, FileText, Sparkles, GraduationCap, Eye
+  Award,
+  Clock,
+  Briefcase,
+  ChevronRight,
+  FileText,
+  Sparkles,
+  Eye,
 } from 'lucide-react';
 import StatCard from '../../components/ui/StatCard';
 import Card from '../../components/ui/Card';

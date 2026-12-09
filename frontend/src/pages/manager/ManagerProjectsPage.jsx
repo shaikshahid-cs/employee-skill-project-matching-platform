@@ -1,8 +1,13 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  Plus, Briefcase, Building, MapPin, Search, AlertCircle, Users,
-  Trash2, ChevronRight, CheckCircle2
+  Plus,
+  Briefcase,
+  Search,
+  AlertCircle,
+  Users,
+  Trash2,
+  CheckCircle2,
 } from 'lucide-react';
 import Card from '../../components/ui/Card';
 import Badge from '../../components/ui/Badge';
@@ -15,21 +20,26 @@ export default function ManagerProjectsPage() {
   const [success, setSuccess] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
 
-  const fetchProjects = async () => {
-    try {
-      setLoading(true);
-      const data = await projectApi.getManagerProjects();
-      setProjects(Array.isArray(data) ? data : []);
-    } catch (err) {
-      setError(err?.response?.data?.message || err.message || 'Failed to fetch manager projects.');
-    } finally {
-      setLoading(false);
-    }
-  };
+  // Bumped after every change to reload the list.
+  const [reloadKey, setReloadKey] = useState(0);
+  const reload = () => setReloadKey((k) => k + 1);
 
   useEffect(() => {
-    fetchProjects();
-  }, []);
+    let cancelled = false;
+    projectApi.getManagerProjects()
+      .then((data) => {
+        if (!cancelled) setProjects(Array.isArray(data) ? data : []);
+      })
+      .catch((err) => {
+        if (!cancelled) setError(err?.response?.data?.message || err.message || 'Failed to fetch manager projects.');
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [reloadKey]);
 
   const handleDelete = async (e, id, title) => {
     e.preventDefault();
@@ -38,7 +48,7 @@ export default function ManagerProjectsPage() {
     try {
       await projectApi.deleteProject(id);
       setSuccess(`Project "${title}" deleted.`);
-      fetchProjects();
+      reload();
     } catch (err) {
       setError(err?.response?.data?.message || err.message || 'Failed to delete project.');
     }
@@ -139,10 +149,10 @@ export default function ManagerProjectsPage() {
 
                   <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '0.85rem' }}>
                     <span style={{ display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
-                      <Briefcase size={14} /> <strong>Role:</strong> {proj.requiredRole || 'Engineer'}
+                      <Briefcase size={14} /> <strong>Role:</strong> {proj.requiredRole || 'Any'}
                     </span>
                     <span>&bull;</span>
-                    <span><strong>Domain:</strong> {proj.requiredDomain || 'Backend'}</span>
+                    <span><strong>Domain:</strong> {proj.requiredDomain || 'Any'}</span>
                     <span>&bull;</span>
                     <span>{proj.minExperienceYears ?? proj.experienceRequired ?? 0} yrs exp</span>
                   </div>

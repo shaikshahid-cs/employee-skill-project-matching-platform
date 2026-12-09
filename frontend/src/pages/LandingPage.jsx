@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { Briefcase, Zap, ShieldCheck, Search, Users, ArrowRight, CheckCircle2, Sparkles, FileText, Cpu, Award } from 'lucide-react';
+import { Briefcase, Zap, Users, ArrowRight, CheckCircle2, Sparkles, FileText, Cpu } from 'lucide-react';
 import { useAuth } from '../context/useAuth';
 
 export default function LandingPage() {

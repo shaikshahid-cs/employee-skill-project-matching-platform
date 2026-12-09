@@ -1,5 +1,6 @@
 package com.employeematching.service;
 
+import com.employeematching.exception.ApiException;
 import com.employeematching.dto.response.JdExtractionPreviewDTO;
 import com.employeematching.dto.response.ResumeExtractionPreviewDTO;
 import com.employeematching.dto.response.ResumeExtractionPreviewDTO.*;
@@ -7,13 +8,13 @@ import com.employeematching.dto.response.JdExtractionPreviewDTO.ExtractedJdSkill
 import com.employeematching.entity.*;
 import com.employeematching.repository.*;
 import org.apache.tika.Tika;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.InputStream;
-import java.time.LocalDateTime;
 import java.util.*;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -61,7 +62,8 @@ public class AssistiveDocumentService {
             String text = tika.parseToString(is);
             return text != null ? text : "";
         } catch (Exception e) {
-            throw new RuntimeException("Failed to read document text: " + e.getMessage(), e);
+            throw new ApiException(HttpStatus.BAD_REQUEST,
+                    "Could not read the uploaded document. Please upload a valid PDF, DOC, DOCX or TXT file.", e);
         }
     }
 
@@ -120,36 +122,19 @@ public class AssistiveDocumentService {
         }
 
         // 5. Skills extraction using canonical skills & aliases
-        List<Skill> allSkills = skillRepository.findAll();
-        List<SkillAlias> allAliases = skillAliasRepository.findAll();
-        Map<String, Skill> aliasToSkillMap = new HashMap<>();
-        for (SkillAlias a : allAliases) {
-            aliasToSkillMap.put(a.getAlias().toLowerCase(), a.getSkill());
-        }
-
         Set<Long> detectedSkillIds = new HashSet<>();
         List<ExtractedSkill> extractedSkills = new ArrayList<>();
 
-        // Check canonical skills
-        for (Skill skill : allSkills) {
-            String nameLower = skill.getName().toLowerCase();
-            Pattern p = Pattern.compile("\\b" + Pattern.quote(nameLower) + "\\b", Pattern.CASE_INSENSITIVE);
-            if (p.matcher(normalizedText).find()) {
-                if (detectedSkillIds.add(skill.getId())) {
-                    extractedSkills.add(new ExtractedSkill(skill.getName(), null, null, "HIGH"));
-                }
+        for (Skill skill : skillRepository.findAll()) {
+            if (containsTerm(normalizedText, skill.getName()) && detectedSkillIds.add(skill.getId())) {
+                extractedSkills.add(new ExtractedSkill(skill.getName(), null, null, "HIGH"));
             }
         }
-
-        // Check aliases
-        for (Map.Entry<String, Skill> entry : aliasToSkillMap.entrySet()) {
-            String alias = entry.getKey();
-            Skill canonical = entry.getValue();
-            Pattern p = Pattern.compile("\\b" + Pattern.quote(alias) + "\\b", Pattern.CASE_INSENSITIVE);
-            if (p.matcher(normalizedText).find()) {
-                if (detectedSkillIds.add(canonical.getId())) {
-                    extractedSkills.add(new ExtractedSkill(canonical.getName(), null, null, "HIGH"));
-                }
+        for (SkillAlias alias : skillAliasRepository.findAll()) {
+            Skill canonical = alias.getSkill();
+            if (canonical != null && containsTerm(normalizedText, alias.getAlias())
+                    && detectedSkillIds.add(canonical.getId())) {
+                extractedSkills.add(new ExtractedSkill(canonical.getName(), null, null, "MEDIUM"));
             }
         }
         preview.setSkills(extractedSkills);
@@ -160,7 +145,7 @@ public class AssistiveDocumentService {
         Matcher degMatcher = degreePattern.matcher(normalizedText);
         while (degMatcher.find()) {
             String degree = degMatcher.group(1).trim();
-            String field = degMatcher.group(2) != null ? degMatcher.group(2).trim() : "Computer Science";
+            String field = degMatcher.group(2) != null ? firstLine(degMatcher.group(2)) : null;
             String level = inferDegreeLevel(degree);
 
             // Attempt to find nearby graduation year
@@ -175,7 +160,8 @@ public class AssistiveDocumentService {
                 } catch (Exception ignored) {}
             }
 
-            educationList.add(new ExtractedEducation(degree, level, field, "University / College", gradYear, "MEDIUM"));
+            String institution = findInstitutionNear(normalizedText, degMatcher.start(), degMatcher.end());
+            educationList.add(new ExtractedEducation(degree, level, field, institution, gradYear, "MEDIUM"));
             if (educationList.size() >= 3) break;
         }
         preview.setEducation(educationList);
@@ -188,35 +174,41 @@ public class AssistiveDocumentService {
             String certName = certMatcher.group().trim();
             String issuer = certName.toLowerCase().contains("aws") ? "Amazon Web Services" :
                     certName.toLowerCase().contains("oracle") ? "Oracle" :
-                    certName.toLowerCase().contains("azure") ? "Microsoft" : "Certification Authority";
+                    certName.toLowerCase().contains("azure") ? "Microsoft" :
+                    certName.toLowerCase().contains("google") ? "Google Cloud" : null;
             certList.add(new ExtractedCertification(certName, issuer, "HIGH"));
             if (certList.size() >= 4) break;
         }
         preview.setCertifications(certList);
 
-        // 8. Experience extraction
+        // 8. Experience extraction: one entry per date range, using only text found around it.
         List<ExtractedExperience> expList = new ArrayList<>();
-        Pattern expDatePattern = Pattern.compile("(?i)\\b(20[12][0-9])\\s*(?:-|–|to)\\s*(Present|Current|20[12][0-9])\\b");
+        Pattern expDatePattern = Pattern.compile("(?i)\\b((?:19[89]|20[0-3])[0-9])\\s*(?:-|–|—|to)\\s*(Present|Current|Now|(?:19[89]|20[0-3])[0-9])\\b");
         Matcher expMatcher = expDatePattern.matcher(normalizedText);
-        while (expMatcher.find()) {
+        while (expMatcher.find() && expList.size() < 5) {
             String startDate = expMatcher.group(1);
             String endDateStr = expMatcher.group(2);
-            boolean isCurrent = endDateStr.equalsIgnoreCase("present") || endDateStr.equalsIgnoreCase("current");
+            boolean isCurrent = !Character.isDigit(endDateStr.charAt(0));
             String endDate = isCurrent ? null : endDateStr;
 
-            String roleTitle = preview.getDesignation() != null ? preview.getDesignation().getValue() : "Software Engineer";
+            String[] context = surroundingLines(normalizedText, expMatcher.start(), expMatcher.end());
+            Matcher roleNear = rolePattern.matcher(String.join("\n", context));
+            String roleTitle = roleNear.find() ? roleNear.group() : null;
+            String company = guessCompany(context, expMatcher.group(), roleTitle);
+
+            // Domain, technologies and responsibilities can't be read reliably, so they
+            // are left empty rather than filled with made-up values.
             expList.add(new ExtractedExperience(
-                    "Technology Solutions Inc.",
+                    company,
                     roleTitle,
                     startDate,
                     endDate,
                     isCurrent,
-                    "Backend Development",
-                    "Java, Spring Boot, MySQL",
-                    "Designed and implemented backend services and APIs.",
-                    "MEDIUM"
+                    null,
+                    null,
+                    null,
+                    "LOW"
             ));
-            if (expList.size() >= 2) break;
         }
         preview.setExperience(expList);
 
@@ -278,52 +270,76 @@ public class AssistiveDocumentService {
             }
         }
 
-        // Apply verified education
+        // Apply verified education (skipping records the profile already has, so
+        // applying the same resume twice doesn't create duplicates).
         if (verified.getEducation() != null) {
+            List<Education> existing = new ArrayList<>(educationRepository.findByEmployeeId(employee.getId()));
             for (ExtractedEducation edu : verified.getEducation()) {
-                if (edu.getDegree() != null && !edu.getDegree().isBlank()) {
-                    Education e = new Education();
-                    e.setEmployee(employee);
-                    e.setDegree(edu.getDegree().trim());
-                    e.setDegreeLevel(edu.getDegreeLevel() != null ? edu.getDegreeLevel().trim() : inferDegreeLevel(edu.getDegree()));
-                    e.setFieldOfStudy(edu.getFieldOfStudy() != null ? edu.getFieldOfStudy().trim() : "General");
-                    e.setInstitution(edu.getInstitution() != null && !edu.getInstitution().isBlank() ? edu.getInstitution().trim() : "Institution");
-                    e.setGraduationYear(edu.getGraduationYear() != null ? edu.getGraduationYear() : 2022);
-                    educationRepository.save(e);
-                }
+                if (isBlank(edu.getDegree())) continue;
+                String degree = edu.getDegree().trim();
+                String institution = orNotSpecified(edu.getInstitution());
+                int year = edu.getGraduationYear() != null ? edu.getGraduationYear() : 0;
+
+                boolean duplicate = existing.stream().anyMatch(e ->
+                        degree.equalsIgnoreCase(e.getDegree())
+                                && institution.equalsIgnoreCase(e.getInstitution())
+                                && e.getGraduationYear() == year);
+                if (duplicate) continue;
+
+                Education e = new Education();
+                e.setEmployee(employee);
+                e.setDegree(degree);
+                e.setDegreeLevel(!isBlank(edu.getDegreeLevel()) ? edu.getDegreeLevel().trim() : inferDegreeLevel(degree));
+                e.setFieldOfStudy(orNotSpecified(edu.getFieldOfStudy()));
+                e.setInstitution(institution);
+                e.setGraduationYear(year); // 0 = not stated in the resume
+                existing.add(educationRepository.save(e));
             }
         }
 
         // Apply verified certifications
         if (verified.getCertifications() != null) {
+            List<Certification> existing = new ArrayList<>(certificationRepository.findByEmployeeId(employee.getId()));
             for (ExtractedCertification c : verified.getCertifications()) {
-                if (c.getName() != null && !c.getName().isBlank()) {
-                    Certification cert = new Certification();
-                    cert.setEmployee(employee);
-                    cert.setName(c.getName().trim());
-                    cert.setIssuingOrganization(c.getIssuingOrganization() != null ? c.getIssuingOrganization().trim() : "Authority");
-                    cert.setIssueDate(LocalDateTime.now().toLocalDate().toString());
-                    certificationRepository.save(cert);
-                }
+                if (isBlank(c.getName())) continue;
+                String name = c.getName().trim();
+                if (existing.stream().anyMatch(x -> name.equalsIgnoreCase(x.getName()))) continue;
+
+                Certification cert = new Certification();
+                cert.setEmployee(employee);
+                cert.setName(name);
+                cert.setIssuingOrganization(orNotSpecified(c.getIssuingOrganization()));
+                // Issue date is unknown from the resume; leave it empty rather than claim "today".
+                existing.add(certificationRepository.save(cert));
             }
         }
 
-        // Apply verified experience
+        // Apply verified experience (needs at least a company and a start date)
         if (verified.getExperience() != null) {
+            List<Experience> existing = new ArrayList<>(experienceRepository.findByEmployeeId(employee.getId()));
             for (ExtractedExperience exp : verified.getExperience()) {
-                if (exp.getCompany() != null && !exp.getCompany().isBlank()) {
-                    Experience ex = new Experience();
-                    ex.setEmployee(employee);
-                    ex.setCompany(exp.getCompany().trim());
-                    ex.setRoleTitle(exp.getRoleTitle() != null ? exp.getRoleTitle().trim() : "Software Engineer");
-                    ex.setStartDate(exp.getStartDate() != null ? exp.getStartDate().trim() : "2021");
-                    ex.setEndDate(exp.getEndDate());
-                    ex.setCurrent(exp.isCurrent());
-                    ex.setDomain(exp.getDomain() != null ? exp.getDomain().trim() : "General");
-                    ex.setTechnologiesUsed(exp.getTechnologiesUsed());
-                    ex.setResponsibilitiesSummary(exp.getResponsibilitiesSummary());
-                    experienceRepository.save(ex);
-                }
+                if (isBlank(exp.getCompany()) || isBlank(exp.getStartDate())) continue;
+                String company = exp.getCompany().trim();
+                String startDate = exp.getStartDate().trim();
+                String roleTitle = orNotSpecified(exp.getRoleTitle());
+
+                boolean duplicate = existing.stream().anyMatch(x ->
+                        company.equalsIgnoreCase(x.getCompany())
+                                && startDate.equalsIgnoreCase(x.getStartDate())
+                                && roleTitle.equalsIgnoreCase(x.getRoleTitle()));
+                if (duplicate) continue;
+
+                Experience ex = new Experience();
+                ex.setEmployee(employee);
+                ex.setCompany(company);
+                ex.setRoleTitle(roleTitle);
+                ex.setStartDate(startDate);
+                ex.setEndDate(exp.getEndDate());
+                ex.setCurrent(exp.isCurrent());
+                ex.setDomain(isBlank(exp.getDomain()) ? null : exp.getDomain().trim());
+                ex.setTechnologiesUsed(exp.getTechnologiesUsed());
+                ex.setResponsibilitiesSummary(exp.getResponsibilitiesSummary());
+                existing.add(experienceRepository.save(ex));
             }
         }
     }
@@ -348,11 +364,12 @@ public class AssistiveDocumentService {
         // 1. Role extraction
         Pattern rolePattern = Pattern.compile("(?i)\\b(Java Backend Developer|Backend Developer|Frontend Developer|Full Stack Developer|Software Engineer|Cloud Architect|DevOps Engineer|Data Engineer)\\b");
         Matcher roleMatcher = rolePattern.matcher(rawText);
+        // Anything not found in the document is left empty (no requirement) instead of
+        // being filled with a default the matcher would then enforce.
         if (roleMatcher.find()) {
             preview.setRequiredRole(roleMatcher.group());
             preview.setTitle(roleMatcher.group() + " Project");
         } else {
-            preview.setRequiredRole("Software Engineer");
             preview.setTitle("Engineering Project");
         }
 
@@ -362,11 +379,9 @@ public class AssistiveDocumentService {
         if (expMatcher.find()) {
             try {
                 preview.setMinExperienceYears(Double.parseDouble(expMatcher.group(1)));
-            } catch (Exception ignored) {
-                preview.setMinExperienceYears(2.0);
+            } catch (NumberFormatException ignored) {
+                // leave unset
             }
-        } else {
-            preview.setMinExperienceYears(2.0);
         }
 
         // 3. Domain extraction
@@ -374,38 +389,47 @@ public class AssistiveDocumentService {
         Matcher domMatcher = domainPattern.matcher(rawText);
         if (domMatcher.find()) {
             preview.setRequiredDomain(domMatcher.group());
-        } else {
-            preview.setRequiredDomain("Backend Development");
         }
 
         // 4. Degree requirement extraction
-        Pattern degPattern = Pattern.compile("(?i)\\b(Bachelor|Master|PhD|B\\.Tech|B\\.E\\.|B\\.S\\.|M\\.S\\.|M\\.Tech)\\b");
+        Pattern degPattern = Pattern.compile("(?i)\\b(Bachelor|Master|PhD|B\\.Tech|B\\.E\\.|B\\.S\\.|M\\.S\\.|M\\.Tech)\\b(?:'?s)?(?:\\s+(?:degree\\s+)?(?:in|of)\\s+([A-Za-z ]+))?");
         Matcher degMatcher = degPattern.matcher(rawText);
         if (degMatcher.find()) {
-            preview.setRequiredDegreeLevel(inferDegreeLevel(degMatcher.group()));
-            preview.setRequiredDegreeField("Computer Science");
+            preview.setRequiredDegreeLevel(inferDegreeLevel(degMatcher.group(1)));
+            if (degMatcher.group(2) != null) {
+                preview.setRequiredDegreeField(firstLine(degMatcher.group(2)));
+            }
         }
 
-        // 5. Skills extraction
-        List<Skill> allSkills = skillRepository.findAll();
-        List<ExtractedJdSkill> skills = new ArrayList<>();
-        Set<Long> detectedIds = new HashSet<>();
+        // 5. Skills extraction: a skill is mandatory only if it appears on a line that
+        // says so, or under a "Required" / "Must have" heading.
+        String[] lines = rawText.replace("\r\n", "\n").replace('\r', '\n').split("\n");
+        boolean[] mandatoryLine = markMandatoryLines(lines);
 
-        // Check if mandatory words precede or surround skill
-        for (Skill skill : allSkills) {
-            String nameLower = skill.getName().toLowerCase();
-            Pattern p = Pattern.compile("\\b" + Pattern.quote(nameLower) + "\\b", Pattern.CASE_INSENSITIVE);
-            if (p.matcher(rawText).find()) {
-                if (detectedIds.add(skill.getId())) {
-                    // Check if mandatory keyword is nearby
-                    boolean mandatory = rawText.toLowerCase().contains("required")
-                            || rawText.toLowerCase().contains("must have")
-                            || rawText.toLowerCase().contains("mandatory");
-                    skills.add(new ExtractedJdSkill(skill.getName(), 3, 4, mandatory, "HIGH"));
+        Map<Long, ExtractedJdSkill> found = new LinkedHashMap<>();
+        Map<String, Skill> terms = new LinkedHashMap<>();
+        for (Skill skill : skillRepository.findAll()) {
+            terms.put(skill.getName(), skill);
+        }
+        for (SkillAlias alias : skillAliasRepository.findAll()) {
+            if (alias.getSkill() != null) {
+                terms.putIfAbsent(alias.getAlias(), alias.getSkill());
+            }
+        }
+
+        for (int i = 0; i < lines.length; i++) {
+            for (Map.Entry<String, Skill> term : terms.entrySet()) {
+                if (!containsTerm(lines[i], term.getKey())) continue;
+                Skill skill = term.getValue();
+                ExtractedJdSkill existing = found.get(skill.getId());
+                if (existing == null) {
+                    found.put(skill.getId(), new ExtractedJdSkill(skill.getName(), 3, 4, mandatoryLine[i], "HIGH"));
+                } else if (mandatoryLine[i] && !existing.isMandatory()) {
+                    existing.setMandatory(true);
                 }
             }
         }
-        preview.setSkills(skills);
+        preview.setSkills(new ArrayList<>(found.values()));
 
         return preview;
     }
@@ -478,6 +502,135 @@ public class AssistiveDocumentService {
                 }
             }
         }
+    }
+
+    // ==========================================
+    // TEXT HELPERS
+    // ==========================================
+
+    /** Skill names that are also everyday English words: matched only as written. */
+    private static final Set<String> AMBIGUOUS_TERMS = Set.of("go", "rest", "node", "express", "react", "oracle");
+
+    private static final Map<String, Pattern> TERM_PATTERNS = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static final Pattern MANDATORY_WORDS =
+            Pattern.compile("(?i)\\b(required|requirements?|must|mandatory|essential)\\b");
+    private static final Pattern OPTIONAL_WORDS =
+            Pattern.compile("(?i)(nice to have|good to have|preferred|optional|bonus|\\ba plus\\b|\\bis a plus\\b)");
+    private static final Pattern INSTITUTION_WORDS =
+            Pattern.compile("(?i)\\b(university|college|institute|school|academy|polytechnic|iit|nit)\\b");
+    private static final Pattern MONTHS =
+            Pattern.compile("(?i)\\b(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\\.?\\b");
+
+    /**
+     * Whole-term match that also works for names ending in symbols (C++, C#, Node.js),
+     * where a regex \b boundary never matches.
+     */
+    static boolean containsTerm(String text, String term) {
+        if (text == null || term == null || term.isBlank()) return false;
+        Pattern p = TERM_PATTERNS.computeIfAbsent(term.trim(), t -> Pattern.compile(
+                "(?<![A-Za-z0-9])" + Pattern.quote(t) + "(?![A-Za-z0-9+#])",
+                AMBIGUOUS_TERMS.contains(t.toLowerCase(Locale.ROOT)) ? 0 : Pattern.CASE_INSENSITIVE));
+        return p.matcher(text).find();
+    }
+
+    /** Flags lines that state a requirement, directly or under a requirements heading. */
+    static boolean[] markMandatoryLines(String[] lines) {
+        boolean[] result = new boolean[lines.length];
+        boolean inRequiredSection = false;
+        for (int i = 0; i < lines.length; i++) {
+            String line = lines[i].trim();
+            boolean required = MANDATORY_WORDS.matcher(line).find();
+            boolean optional = OPTIONAL_WORDS.matcher(line).find();
+            boolean heading = line.length() <= 60
+                    && (line.endsWith(":") || line.split("\\s+").length <= 6)
+                    && (required || optional || line.endsWith(":"));
+            if (heading) {
+                inRequiredSection = required && !optional;
+            }
+            result[i] = !optional && (required || inRequiredSection);
+        }
+        return result;
+    }
+
+    private static String[] surroundingLines(String text, int start, int end) {
+        int lineStart = text.lastIndexOf('\n', Math.max(0, start - 1)) + 1;
+        int lineEnd = text.indexOf('\n', end);
+        if (lineEnd < 0) lineEnd = text.length();
+        String current = text.substring(lineStart, lineEnd);
+
+        String previous = "";
+        int p = lineStart - 1;
+        while (p > 0 && previous.isBlank()) {
+            int ps = text.lastIndexOf('\n', p - 1) + 1;
+            previous = text.substring(ps, p);
+            p = ps - 1;
+        }
+        String next = "";
+        int n = lineEnd + 1;
+        while (n < text.length() && next.isBlank()) {
+            int ne = text.indexOf('\n', n);
+            if (ne < 0) ne = text.length();
+            next = text.substring(n, ne);
+            n = ne + 1;
+        }
+        return new String[]{previous.trim(), current.trim(), next.trim()};
+    }
+
+    /** Picks the company name from the date line or the lines next to it; null if unclear. */
+    private static String guessCompany(String[] context, String dateText, String roleTitle) {
+        String[] order = {context[1], context[0], context[2]};
+        for (String candidate : order) {
+            String c = candidate.replace(dateText, " ");
+            if (roleTitle != null) {
+                c = c.replaceAll("(?i)" + Pattern.quote(roleTitle), " ");
+            }
+            c = MONTHS.matcher(c).replaceAll(" ");
+            c = c.replaceAll("(?i)\\b(present|current|now)\\b", " ")
+                    .replaceAll("[|•·,–—:()\\[\\]\\-]+", " ")
+                    .replaceAll("^\\s*(?i:at|@)\\s+", "")
+                    .replaceAll("\\s+", " ")
+                    .trim();
+            if (c.length() >= 2 && c.length() <= 80 && c.matches(".*[A-Za-z].*")
+                    && !c.contains("@") && c.split(" ").length <= 8 && !c.endsWith(".")) {
+                return c;
+            }
+        }
+        return null;
+    }
+
+    private static String findInstitutionNear(String text, int start, int end) {
+        for (String line : surroundingLines(text, start, end)) {
+            Matcher m = INSTITUTION_WORDS.matcher(line);
+            if (m.find()) {
+                String cleaned = line.replaceAll("\\b(19|20)\\d{2}\\b", " ")
+                        .replaceAll("[|•·–—\\-]+", " ")
+                        .replaceAll("\\s+", " ")
+                        .trim();
+                // If the degree sits on the same line, keep only the part naming the institution.
+                int comma = cleaned.lastIndexOf(',');
+                if (comma > 0 && INSTITUTION_WORDS.matcher(cleaned.substring(comma + 1)).find()) {
+                    cleaned = cleaned.substring(comma + 1).trim();
+                }
+                return cleaned.length() > 150 ? cleaned.substring(0, 150) : cleaned;
+            }
+        }
+        return null;
+    }
+
+    private static String firstLine(String value) {
+        if (value == null) return null;
+        String line = value.split("\n", 2)[0].replaceAll("\\s+", " ").trim();
+        if (line.isEmpty()) return null;
+        return line.length() > 100 ? line.substring(0, 100) : line;
+    }
+
+    private static boolean isBlank(String value) {
+        return value == null || value.isBlank();
+    }
+
+    private static String orNotSpecified(String value) {
+        return isBlank(value) ? "Not specified" : value.trim();
     }
 
     private String inferDegreeLevel(String degree) {

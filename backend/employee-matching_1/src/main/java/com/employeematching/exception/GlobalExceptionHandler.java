@@ -2,7 +2,9 @@ package com.employeematching.exception;
 
 import com.employeematching.dto.response.ErrorResponse;
 import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.validation.FieldError;
@@ -85,6 +87,21 @@ public class GlobalExceptionHandler {
         return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(errorResponse);
     }
 
+    @ExceptionHandler(ApiException.class)
+    public ResponseEntity<ErrorResponse> handleApiException(
+            ApiException ex,
+            HttpServletRequest request) {
+        return build(ex.getStatus(), ex.getMessage(), request);
+    }
+
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    public ResponseEntity<ErrorResponse> handleDataIntegrityViolation(
+            DataIntegrityViolationException ex,
+            HttpServletRequest request) {
+        return build(HttpStatus.CONFLICT,
+                "This change conflicts with existing data (for example a duplicate entry)", request);
+    }
+
     @ExceptionHandler(RuntimeException.class)
     public ResponseEntity<ErrorResponse> handleRuntimeException(
             RuntimeException ex,
@@ -131,6 +148,18 @@ public class GlobalExceptionHandler {
             Exception ex,
             HttpServletRequest request) {
 
+        // Spring MVC's own errors (unknown URL, wrong method, missing file part,
+        // unsupported content type...) know their status; keep it instead of 500.
+        if (ex instanceof org.springframework.web.ErrorResponse springError) {
+            HttpStatusCode code = springError.getStatusCode();
+            HttpStatus status = HttpStatus.resolve(code.value());
+            String message = status != null ? status.getReasonPhrase() : "Request failed";
+            if (springError.getBody().getDetail() != null) {
+                message = springError.getBody().getDetail();
+            }
+            return build(status != null ? status : HttpStatus.BAD_REQUEST, message, request);
+        }
+
         ErrorResponse errorResponse = new ErrorResponse(
                 HttpStatus.INTERNAL_SERVER_ERROR.value(),
                 "Internal Server Error",
@@ -139,5 +168,14 @@ public class GlobalExceptionHandler {
         );
 
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(errorResponse);
+    }
+
+    private ResponseEntity<ErrorResponse> build(HttpStatus status, String message, HttpServletRequest request) {
+        return ResponseEntity.status(status).body(new ErrorResponse(
+                status.value(),
+                status.getReasonPhrase(),
+                message,
+                request.getRequestURI()
+        ));
     }
 }

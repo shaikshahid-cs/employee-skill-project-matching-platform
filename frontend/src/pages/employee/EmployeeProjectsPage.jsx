@@ -1,10 +1,9 @@
 import { useState, useEffect } from 'react';
-import { Briefcase, CheckCircle2, AlertCircle, Award, Calendar, Eye, Inbox, MapPin } from 'lucide-react';
+import { Briefcase, Eye, Inbox } from 'lucide-react';
 import Card from '../../components/ui/Card';
 import Badge from '../../components/ui/Badge';
 import MatchExplanationModal from '../../components/MatchExplanationModal';
 import projectApi from '../../api/projectApi';
-import matchingApi from '../../api/matchingApi';
 
 export default function EmployeeProjectsPage() {
   const [assignedProjects, setAssignedProjects] = useState([]);
@@ -19,30 +18,25 @@ export default function EmployeeProjectsPage() {
   useEffect(() => {
     let isMounted = true;
 
-    const fetchProjectsData = async () => {
-      try {
-        setLoading(true);
-        const [assignedRes, recommendedRes] = await Promise.allSettled([
-          projectApi.getMyAssignedProjects(),
-          projectApi.getRecommendedProjects(),
-        ]);
-
-        if (isMounted) {
-          if (assignedRes.status === 'fulfilled') {
-            setAssignedProjects(Array.isArray(assignedRes.value) ? assignedRes.value : []);
-          }
-          if (recommendedRes.status === 'fulfilled') {
-            setRecommendedMatches(Array.isArray(recommendedRes.value) ? recommendedRes.value : []);
-          }
-        }
-      } catch (err) {
-        if (isMounted) setError('Failed to load projects data.');
-      } finally {
-        if (isMounted) setLoading(false);
+    Promise.allSettled([
+      projectApi.getMyAssignedProjects(),
+      projectApi.getRecommendedProjects(),
+    ]).then(([assignedRes, recommendedRes]) => {
+      if (!isMounted) return;
+      if (assignedRes.status === 'fulfilled') {
+        setAssignedProjects(Array.isArray(assignedRes.value) ? assignedRes.value : []);
       }
-    };
+      if (recommendedRes.status === 'fulfilled') {
+        setRecommendedMatches(Array.isArray(recommendedRes.value) ? recommendedRes.value : []);
+      }
+      // allSettled never rejects, so report failures explicitly instead of showing an empty page.
+      const failed = [assignedRes, recommendedRes].find((r) => r.status === 'rejected');
+      if (failed) {
+        setError(failed.reason?.message || 'Failed to load projects data.');
+      }
+      setLoading(false);
+    });
 
-    fetchProjectsData();
     return () => { isMounted = false; };
   }, []);
 

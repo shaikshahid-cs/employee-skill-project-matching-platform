@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Plus, Briefcase, Calendar, AlertCircle, CheckCircle2, Trash2, Edit3, MapPin } from 'lucide-react';
+import { Plus, Briefcase, Calendar, AlertCircle, CheckCircle2, Trash2, Edit3 } from 'lucide-react';
 import Card from '../../components/ui/Card';
 import Badge from '../../components/ui/Badge';
 import Modal from '../../components/Modal';
@@ -28,21 +28,26 @@ export default function EmployeeExperiencePage() {
     responsibilitiesSummary: '',
   });
 
-  const fetchExperiences = async () => {
-    try {
-      setLoading(true);
-      const data = await experienceApi.getExperiences();
-      setExperiences(Array.isArray(data) ? data : []);
-    } catch (err) {
-      setError(err?.response?.data?.message || err.message || 'Failed to load experience history.');
-    } finally {
-      setLoading(false);
-    }
-  };
+  // Bumped after every change to reload the list.
+  const [reloadKey, setReloadKey] = useState(0);
+  const reload = () => setReloadKey((k) => k + 1);
 
   useEffect(() => {
-    fetchExperiences();
-  }, []);
+    let cancelled = false;
+    experienceApi.getExperiences()
+      .then((data) => {
+        if (!cancelled) setExperiences(Array.isArray(data) ? data : []);
+      })
+      .catch((err) => {
+        if (!cancelled) setError(err?.response?.data?.message || err.message || 'Failed to load experience history.');
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [reloadKey]);
 
   const handleOpenAddModal = () => {
     setEditingId(null);
@@ -95,7 +100,7 @@ export default function EmployeeExperiencePage() {
         setSuccess('Work experience record added.');
       }
       setIsModalOpen(false);
-      fetchExperiences();
+      reload();
     } catch (err) {
       setModalError(err?.response?.data?.message || err.message || 'Failed to save experience.');
     } finally {
@@ -109,7 +114,7 @@ export default function EmployeeExperiencePage() {
       setError('');
       await experienceApi.deleteExperience(id);
       setSuccess('Experience record deleted.');
-      fetchExperiences();
+      reload();
     } catch (err) {
       setError(err?.response?.data?.message || err.message || 'Failed to delete record.');
     }

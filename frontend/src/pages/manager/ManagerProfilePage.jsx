@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Save, AlertCircle, CheckCircle, User, Mail, Shield, Briefcase, PlusCircle, List } from 'lucide-react';
+import { Save, AlertCircle, CheckCircle, User, Shield, Briefcase, PlusCircle, List } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import Card from '../../components/ui/Card';
 import Badge from '../../components/ui/Badge';

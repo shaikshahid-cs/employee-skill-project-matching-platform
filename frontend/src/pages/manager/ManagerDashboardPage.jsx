@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { Briefcase, Building, Plus, ChevronRight, AlertCircle, Users, Zap, CheckCircle2, Clock, ArrowUpRight } from 'lucide-react';
+import { Briefcase, Building, Plus, ChevronRight, AlertCircle, Users, Zap } from 'lucide-react';
 import StatCard from '../../components/ui/StatCard';
 import Card from '../../components/ui/Card';
 import Badge from '../../components/ui/Badge';

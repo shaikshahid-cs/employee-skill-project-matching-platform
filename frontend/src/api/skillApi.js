@@ -12,8 +12,11 @@ export const skillApi = {
    * @returns {Promise<Array>} List<SkillResponse> { id, name }
    */
   searchSkills: (nameQuery) => {
-    const params = nameQuery ? { name: nameQuery } : {};
-    return axiosClient.get('/skills', { params });
+    const query = nameQuery ? nameQuery.trim() : '';
+    // /skills/search matches names and aliases; /skills ignores query parameters.
+    return query
+      ? axiosClient.get('/skills/search', { params: { query } })
+      : axiosClient.get('/skills');
   },
 };
 

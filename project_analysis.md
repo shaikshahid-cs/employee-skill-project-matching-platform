@@ -1,141 +1,138 @@
-# 📑 Comprehensive Project Analysis: Employee Matching Platform
+# Employee Matching Platform
 
-## 1. Executive Summary
-The **Employee Matching Platform** is an enterprise full-stack web application designed to automatically match employees with open internal projects based on skill proficiency, professional experience, active certifications, and department alignment. 
+An internal web application that matches employees to projects. Employees keep a profile of skills, education, certifications and work history (typed in, or pre-filled from an uploaded resume). Managers create projects with requirements (typed in, or pre-filled from a job description) and get every active employee ranked against them, with an explanation of each score. Admins create the accounts.
 
-It features automated document parsing (resumes & job descriptions) using Apache Tika, a 5-factor algorithmic scoring engine, role-based access control (EMPLOYEE, MANAGER, ADMIN), and a responsive React single-page application (SPA).
+## Running it locally
 
----
+Requirements: Java 21+, Node.js 20+, MySQL 8 with a database named `employee_matching_1`.
 
-## 2. Technology Stack & Architecture
+1. **Backend secrets.** Copy `backend/employee-matching_1/.env.example` to `backend/employee-matching_1/.env` and fill it in:
+   - `DB_PASSWORD`: your MySQL password (`DB_URL` and `DB_USERNAME` have defaults).
+   - `JWT_SECRET`: at least 32 random characters. The backend refuses to start without it.
+   - `ADMIN_INITIAL_PASSWORD` (optional): only used the first time, when no admin exists. Leave it blank and a one-time password is generated and printed in the startup log. The first admin must change it at first login.
+
+   `.env` is git-ignored. Environment variables with the same names work too.
+2. **Start the backend** (port 8080). From the repository root:
+   ```
+   npm run dev:backend
+   ```
+   Tables are created and updated automatically (`ddl-auto=update`), and a starter skill catalog is seeded.
+3. **Start the frontend** (port 5173, proxies `/api` to 8080):
+   ```
+   cd frontend
+   npm install
+   npm run dev
+   ```
+
+Tests: `mvnw test` in `backend/employee-matching_1` (the `contextLoads` test needs MySQL and `.env`), and `npm run lint` in `frontend`.
+
+## Architecture
 
 ```mermaid
 graph TD
-    Client["React 19 + Vite Frontend SPA\n(React Router 7, Axios, Lucide)"]
-    API["Spring Boot REST API Controllers\n(Spring Security + JWT)"]
-    Services["Business Logic & Matching Engine Services"]
-    Tika["Apache Tika 3.2.2\n(Resume & JD Text Extraction)"]
-    JPA["Spring Data JPA / Hibernate"]
-    DB[("MySQL Database\nemployee_matching_1")]
+    Client["React 19 + Vite SPA<br/>(React Router 7, Axios, Lucide)"]
+    API["Spring Boot 4 REST API<br/>(Spring Security + JWT)"]
+    Services["Services and matching engine"]
+    Tika["Apache Tika<br/>(text from PDF / DOC / DOCX / TXT)"]
+    DB[("MySQL<br/>employee_matching_1")]
 
-    Client <-->|HTTP REST / JSON / JWT| API
+    Client <-->|"JSON over HTTP, Bearer token"| API
     API --> Services
     Services --> Tika
-    Services --> JPA
-    JPA <--> DB
+    Services -->|Spring Data JPA| DB
 ```
 
-### Backend Architecture
-* **Framework:** Java 21, Spring Boot `4.1.0`
-* **Security:** Spring Security with stateless JWT (`jjwt 0.12.6`), BCrypt password hashing.
-* **Database & Persistence:** Spring Data JPA, Hibernate DDL auto-update, MySQL Connector/J (`jdbc:mysql://localhost:3306/employee_matching_1`).
-* **Document Processing:** Apache Tika Core & Parsers (`3.2.2`) for parsing PDF and DOCX documents.
-* **Skill Extraction Engine:** RegEx pattern matcher against the global `Skill` entity database.
+- **Backend** (`backend/employee-matching_1`): Java 21, Spring Boot 4.1, Spring Security with stateless JWT (jjwt 0.12), BCrypt passwords, Spring Data JPA on MySQL, Apache Tika 3.2 for reading uploaded documents.
+- **Frontend** (`frontend`): React 19, Vite 8, React Router 7 with role-guarded layouts per portal, an Axios client that attaches the token and logs the user out on a 401, plain CSS.
 
-### Frontend Architecture
-* **Framework & Build:** React `19.2.8`, Vite `8.2.0`
-* **Routing & Guards:** React Router `7.18.2` with custom `ProtectedRoute` role guard and nested layouts (`EmployeeLayout`, `ManagerLayout`, `AdminLayout`, `AuthLayout`).
-* **HTTP Client:** Custom `axiosClient` instance with request interceptors for automatic JWT attachment and response error handling.
-* **Styling:** Vanilla CSS with custom glassmorphism design system, dark mode options, and responsive layouts.
-
----
-
-## 3. Database Schema & Domain Model
+## Data model
 
 ```mermaid
 erDiagram
-    USER ||--o| EMPLOYEE : "has profile"
-    USER ||--o| MANAGER : "has profile"
-    EMPLOYEE ||--o{ EMPLOYEE_SKILL : "possesses"
-    EMPLOYEE ||--o{ EDUCATION : "holds"
-    EMPLOYEE ||--o{ CERTIFICATION : "holds"
-    EMPLOYEE ||--o{ RESUME : "uploads"
-    EMPLOYEE ||--o{ APPLICATION : "submits"
-    EMPLOYEE ||--o{ MATCH_RESULT : "evaluated in"
-    
-    MANAGER ||--o{ PROJECT : "manages"
-    PROJECT ||--o{ PROJECT_SKILL : "requires"
-    PROJECT ||--o{ JOB_DESCRIPTION : "has document"
-    PROJECT ||--o{ APPLICATION : "receives"
-    PROJECT ||--o{ MATCH_RESULT : "evaluated in"
-
-    SKILL ||--o{ EMPLOYEE_SKILL : "referenced by"
-    SKILL ||--o{ PROJECT_SKILL : "referenced by"
+    USER ||--o| EMPLOYEE_PROFILE : "has"
+    USER ||--o| MANAGER_PROFILE : "has"
+    EMPLOYEE_PROFILE ||--o{ EMPLOYEE_SKILL : "has"
+    EMPLOYEE_PROFILE ||--o{ EDUCATION : "has"
+    EMPLOYEE_PROFILE ||--o{ CERTIFICATION : "has"
+    EMPLOYEE_PROFILE ||--o{ EXPERIENCE : "has"
+    MANAGER_PROFILE ||--o{ PROJECT : "owns"
+    PROJECT ||--o{ PROJECT_SKILL_REQ : "requires"
+    PROJECT ||--o{ PROJECT_ASSIGNMENT : "staffed by"
+    EMPLOYEE_PROFILE ||--o{ PROJECT_ASSIGNMENT : "assigned to"
+    PROJECT ||--o{ MATCH_RESULT : "scored in"
+    EMPLOYEE_PROFILE ||--o{ MATCH_RESULT : "scored in"
+    SKILL ||--o{ EMPLOYEE_SKILL : ""
+    SKILL ||--o{ PROJECT_SKILL_REQ : ""
+    SKILL ||--o{ SKILL_ALIAS : "known as"
 ```
 
-### Domain Entities Summary
-1. **`User`**: System credentials, role (`EMPLOYEE`, `MANAGER`, `ADMIN`).
-2. **`Employee`**: User profile, designation, department, total experience (years).
-3. **`Manager`**: User profile, department.
-4. **`Skill`**: Pre-seeded global dictionary of technical & professional skills.
-5. **`EmployeeSkill`**: Mapping of employee to skill with proficiency (1–5 scale) and years of experience.
-6. **`Project`**: Title, description, department, required experience (years), status (`OPEN`, `CLOSED`).
-7. **`ProjectSkill`**: Project skill requirement with `requiredProficiency` (1–5) and `importance` (1–5).
-8. **`JobDescription`**: Uploaded project document, file path, extracted text, processing status.
-9. **`Resume`**: Uploaded employee resume, file path, extracted text, processing status.
-10. **`Application`**: Application state (`PENDING`, `APPROVED`, `REJECTED`), submission & update timestamps.
-11. **`MatchResult`**: Composite match score and breakdown scores (Skills, Experience, Certification, Availability, Preference).
-12. **`Education`**: Employee academic background (degree, institution, GPA, years).
-13. **`Certification`**: Employee professional certifications, issue & expiry dates, credential URLs.
+| Entity | Purpose |
+| :--- | :--- |
+| `User` | Login, role (`EMPLOYEE`, `MANAGER`, `ADMIN`), active flag, must-change-password flag |
+| `Employee` / `Manager` | Profile attached to a user |
+| `Skill`, `SkillAlias` | Skill catalog; aliases such as "K8s" resolve to "Kubernetes" |
+| `EmployeeSkill` | Employee's skill with proficiency 1–5 and years |
+| `Education`, `Certification`, `Experience` | Employee qualifications and work history |
+| `Project` | Requirements: role, domain, minimum years, degree level and field, certification; each can be marked mandatory. Empty means "no requirement". |
+| `ProjectSkill` | Required skill with minimum proficiency, importance 1–5 and a mandatory flag |
+| `ProjectAssignment` | Employee staffed on a project |
+| `MatchResult` | Latest score for an employee–project pair, one row per pair, with a JSON breakdown |
 
----
+## Matching engine (`MatchResultService`)
 
-## 4. Core Algorithmic Match Engine (`MatchResultService`)
+Each employee–project pair is scored out of 100 across six dimensions:
 
-The matching algorithm computes a weighted score between **0.00% and 100.00%**:
+| Dimension | Max points | How it is scored |
+| :--- | ---: | :--- |
+| Skills | 35 | For each required skill, `min(1, employee proficiency / required proficiency)`, weighted by importance. Aliases count. No required skills gives full marks. |
+| Experience | 20 | 14 × `min(1, employee years / required years)`, plus up to 6 for past roles or domains matching the project (full 6 if the project names neither). |
+| Role | 15 | Designation matches the required role: 15; a past role matches: 12.75; same role family (e.g. both "engineer"): 9; otherwise 3. No role required gives full marks. |
+| Education | 12 | Degree level (8) + field of study (4). Nothing required gives full marks. |
+| Certifications | 10 | Holds the required certification: 10; other active certifications: 4; none: 0. With no specific requirement: 2+ active certifications 10, one 7, none 3. |
+| Domain | 8 | Primary domain matches: 8; past experience in it: 6; partial match: 4; otherwise 1.5. No domain required gives full marks. |
 
-$$\text{Overall Score} = (0.50 \times S) + (0.30 \times E) + (0.10 \times C) + (0.05 \times A) + (0.05 \times P)$$
+If any requirement marked **mandatory** is not met, the score is capped at 40. The explanation endpoints return the points per dimension, strengths, gaps, matched and missing skills, and the failed mandatory checks. Deactivated employees are not ranked.
 
-### Score Breakdown Components
-| Component | Weight | Calculation Logic |
-| :--- | :--- | :--- |
-| **Skills Score ($S$)** | **50%** | $\frac{\sum (\text{Ratio}_i \times \text{Importance}_i)}{\sum \text{Importance}_i}$ where $\text{Ratio}_i = \min(1.0, \frac{\text{EmpProf}}{\text{ReqProf}})$. |
-| **Experience Score ($E$)** | **30%** | $\min\left(1.0, \frac{\text{Employee Experience (yrs)}}{\text{Project Required Experience (yrs)}}\right)$. |
-| **Certification Score ($C$)** | **30%** | $\min(1.0, \text{Active/Unexpired Certifications} \times 0.50)$. |
-| **Availability Score ($A$)** | **5%** | Standardized baseline factor (1.0). |
-| **Preference Score ($P$)** | **5%** | 1.0 if Employee Department matches Project Department; 0.5 otherwise. |
+## Document assistance
 
-#### Match Explanation Feature
-The backend endpoint `/api/match-results/{id}/explanation` returns exact point contributions (e.g. 50 pts max for skills, 30 pts for experience), along with a explicit list of **Matched Skills** and **Missing Skills**, displayed visually in the frontend `MatchExplanationModal.jsx`.
+Uploads are read in memory with Tika and never stored.
 
----
+- **Resume** (`/api/employee/resume/extract`): name, email, phone, designation, catalog skills (case-insensitive, with English-word skill names like "Go" or "REST" matched only as written), degrees with field and institution when stated, known certifications, and work history (company, role and years taken from the lines around each date range). Fields that can't be found are left empty. The employee reviews the preview, can remove entries, then applies it (`/apply`); records already on the profile are skipped.
+- **Job description** (`/api/manager/jd/extract`): role, minimum years, domain, degree level and field, and catalog skills. A skill is marked mandatory only when its line says so ("required", "must") or it sits under a requirements heading; "nice to have" / "a plus" lines are optional.
 
-## 5. Security & Access Control Matrix
+## Access control
 
-| Endpoint Group | `EMPLOYEE` | `MANAGER` | `ADMIN` | Unauthenticated |
-| :--- | :---: | :---: | :---: | :---: |
-| `/api/auth/**` | Access | Access | Access | **Permitted** |
-| `/api/employees/**` | **Access** | Denied | Denied | Denied |
-| `/api/certifications/**` | **Access** | Denied | Denied | Denied |
-| `/api/managers/**` | Denied | **Access** | Denied | Denied |
-| `/api/admin/**` | Denied | Denied | **Access** | Denied |
-| `/api/applications/**` | Access | Access | Access | Denied |
-| `/api/skills/**` | Access | Access | Access | Denied |
-| `/api/match-results/**` | Access | Access | Access | Denied |
+Every route requires a valid token except `POST /api/auth/login` and `/api/auth/logout`. A missing or expired token gets 401. The role is read from the database on every request.
 
----
+| Routes | Who |
+| :--- | :--- |
+| `/api/admin/**` | Admin |
+| `/api/employee/**`, `/api/employees/**`, `/api/certifications/**`, `/api/projects/recommendations` | Employee |
+| `/api/manager/**`, `/api/managers/**` | Manager |
+| `POST /api/skills` | Manager, admin |
+| `/api/skills` (read), `/api/projects/open`, `/api/match-results/**`, `/api/auth/me`, `/api/auth/change-password` | Any signed-in user |
 
-## 6. Frontend Navigation & Pages Structure
+Services also check ownership: managers only see and change their own projects, employees only their own records, and match results are visible to the employee, the project's manager and admins.
+
+## Frontend structure
 
 ```
 frontend/src/
-├── api/                   # API Axios services (match, project, auth, resume, etc.)
-├── components/            # Reusable UI components & modals (MatchExplanationModal, SkillAutocomplete, Sidebar, Navbar)
-├── context/               # AuthContext for global user state & JWT management
-├── layouts/               # AdminLayout, EmployeeLayout, ManagerLayout, AuthLayout
+├── api/          Axios client and one module per backend area
+├── components/   Modals (match explanation, forced password change), sidebar, navbar, skill autocomplete, UI primitives
+├── context/      AuthContext: token and user in localStorage, logout on 401
+├── layouts/      Employee, Manager, Admin and Auth layouts
 ├── pages/
-│   ├── LandingPage.jsx    # Modern landing hero & platform overview
-│   ├── admin/             # Admin Dashboard & User Management
-│   ├── auth/              # Login & Registration forms
-│   ├── employee/          # Profile, Skills, Qualifications, Resume, Project Explore, Matches, Applications
-│   └── manager/           # Dashboard, Projects, Create Project, Match Candidates, Review Applications
-└── routes/AppRoutes.jsx   # Client-side routing with role guards
+│   ├── LandingPage.jsx
+│   ├── auth/       Login
+│   ├── employee/   Dashboard, profile, skills, experience, qualifications, resume, projects, matches
+│   ├── manager/    Dashboard, profile, projects, create project, project details and candidates
+│   └── admin/      Dashboard, user management
+└── routes/AppRoutes.jsx   Routes with role guards
 ```
 
----
+## Known limitations
 
-## 7. Key Features & Strengths
-1. **Automated Skill Extraction:** Resumes & JDs are parsed using Apache Tika and cross-referenced against the pre-seeded skills dictionary.
-2. **Explainable AI/Matching:** Transparent, explainable matching breakdown showing exactly why an employee scored a specific percentage.
-3. **Atomic Upsert Match Calculations:** Match results persist in the database using a composite key (`employee_id`, `project_id`) for high performance and fast retrieval.
-4. **Role Separation:** Clear separation of portals and capabilities between job seekers (Employees), project owners (Managers), and platform governors (Admins).
+- Viewing recommendations or a project's candidates recalculates and saves match results, so those GET requests write to the database.
+- Resume and job-description extraction is pattern-based. It works for conventionally formatted documents and leaves fields empty when unsure, so users should review the preview.
+- Dates on certifications and experience are stored as text (ISO `yyyy-mm-dd` from the forms).

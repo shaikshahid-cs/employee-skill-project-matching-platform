@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Zap, HelpCircle, AlertCircle, Sparkles, CheckCircle2, XCircle } from 'lucide-react';
+import { Zap, HelpCircle, AlertCircle } from 'lucide-react';
 import Card from '../../components/ui/Card';
 import Badge from '../../components/ui/Badge';
 import MatchExplanationModal from '../../components/MatchExplanationModal';

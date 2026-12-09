@@ -1,7 +1,13 @@
 import { useState } from 'react';
 import {
-  UploadCloud, FileText, Cpu, CheckCircle2, AlertCircle, Award,
-  Trash2, Plus, ArrowRight, ShieldCheck, HelpCircle
+  UploadCloud,
+  FileText,
+  Cpu,
+  CheckCircle2,
+  AlertCircle,
+  Trash2,
+  ArrowRight,
+  ShieldCheck,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import Card from '../../components/ui/Card';
@@ -87,6 +93,14 @@ export default function ResumeManagerPage() {
       updatedSkills[index] = { ...updatedSkills[index], [field]: value };
       return { ...prev, skills: updatedSkills };
     });
+  };
+
+  // Drops a wrongly extracted education / certification / experience entry before applying.
+  const removeItem = (key, index) => {
+    setPreviewData((prev) => ({
+      ...prev,
+      [key]: (prev[key] || []).filter((_, i) => i !== index),
+    }));
   };
 
   const removeExtractedSkill = (index) => {
@@ -381,9 +395,17 @@ export default function ResumeManagerPage() {
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
                   {previewData.education.map((edu, idx) => (
                     <div key={idx} style={{ padding: '0.5rem', background: 'rgba(255, 255, 255, 0.02)', borderRadius: '6px', fontSize: '0.85rem' }}>
-                      <span style={{ fontWeight: 600, color: 'var(--text-main)' }}>{edu.degree}</span>
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        style={{ float: 'right', padding: '0.1rem 0.5rem', fontSize: '0.75rem' }}
+                        onClick={() => removeItem('education', idx)}
+                      >
+                        Remove
+                      </button>
+                      <span style={{ fontWeight: 600, color: 'var(--text-main)' }}>{edu.degree}{edu.fieldOfStudy ? ` in ${edu.fieldOfStudy}` : ''}</span>
                       <span style={{ color: 'var(--text-dim)', margin: '0 0.5rem' }}>&bull;</span>
-                      <span style={{ color: 'var(--text-muted)' }}>{edu.institution} ({edu.graduationYear || 'Year N/A'})</span>
+                      <span style={{ color: 'var(--text-muted)' }}>{edu.institution || 'Institution not found'} ({edu.graduationYear || 'Year N/A'})</span>
                     </div>
                   ))}
                 </div>
@@ -399,9 +421,17 @@ export default function ResumeManagerPage() {
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
                   {previewData.certifications.map((c, idx) => (
                     <div key={idx} style={{ padding: '0.5rem', background: 'rgba(255, 255, 255, 0.02)', borderRadius: '6px', fontSize: '0.85rem' }}>
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        style={{ float: 'right', padding: '0.1rem 0.5rem', fontSize: '0.75rem' }}
+                        onClick={() => removeItem('certifications', idx)}
+                      >
+                        Remove
+                      </button>
                       <span style={{ fontWeight: 600, color: 'var(--text-main)' }}>{c.name}</span>
                       <span style={{ color: 'var(--text-dim)', margin: '0 0.5rem' }}>&bull;</span>
-                      <span style={{ color: 'var(--text-muted)' }}>{c.issuingOrganization || 'Authority'}</span>
+                      <span style={{ color: 'var(--text-muted)' }}>{c.issuingOrganization || 'Issuer not found'}</span>
                     </div>
                   ))}
                 </div>
@@ -417,9 +447,17 @@ export default function ResumeManagerPage() {
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
                   {previewData.experience.map((exp, idx) => (
                     <div key={idx} style={{ padding: '0.5rem', background: 'rgba(255, 255, 255, 0.02)', borderRadius: '6px', fontSize: '0.85rem' }}>
-                      <span style={{ fontWeight: 600, color: 'var(--text-main)' }}>{exp.roleTitle}</span>
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        style={{ float: 'right', padding: '0.1rem 0.5rem', fontSize: '0.75rem' }}
+                        onClick={() => removeItem('experience', idx)}
+                      >
+                        Remove
+                      </button>
+                      <span style={{ fontWeight: 600, color: 'var(--text-main)' }}>{exp.roleTitle || 'Role not found'}</span>
                       <span style={{ color: 'var(--text-dim)' }}> at </span>
-                      <strong style={{ color: 'var(--primary)' }}>{exp.company}</strong>
+                      <strong style={{ color: 'var(--primary)' }}>{exp.company || 'Company not found (will be skipped)'}</strong>
                       <span style={{ color: 'var(--text-dim)', marginLeft: '0.5rem' }}>({exp.startDate} - {exp.current ? 'Present' : (exp.endDate || '')})</span>
                     </div>
                   ))}

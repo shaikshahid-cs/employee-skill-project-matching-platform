@@ -1,5 +1,6 @@
 package com.employeematching.service;
 
+import com.employeematching.exception.ApiException;
 import com.employeematching.dto.request.CreateUserRequest;
 import com.employeematching.dto.response.CreateUserResponse;
 import com.employeematching.dto.response.UserResponse;
@@ -74,12 +75,12 @@ public class AdminService {
 
     @Transactional
     public CreateUserResponse createEmployee(CreateUserRequest request) {
-        if (userRepository.existsByEmail(request.getEmail())) {
-            throw new RuntimeException("A user with email " + request.getEmail() + " already exists");
+        if (userRepository.existsByEmail(request.getEmail().trim().toLowerCase())) {
+            throw new RuntimeException("A user with email " + request.getEmail().trim() + " already exists");
         }
 
         String tempPassword = (request.getPassword() != null && !request.getPassword().isBlank())
-                ? request.getPassword().trim()
+                ? checkedPassword(request.getPassword())
                 : generateTemporaryPassword("Emp");
 
         User user = new User();
@@ -123,12 +124,12 @@ public class AdminService {
 
     @Transactional
     public CreateUserResponse createManager(CreateUserRequest request) {
-        if (userRepository.existsByEmail(request.getEmail())) {
-            throw new RuntimeException("A user with email " + request.getEmail() + " already exists");
+        if (userRepository.existsByEmail(request.getEmail().trim().toLowerCase())) {
+            throw new RuntimeException("A user with email " + request.getEmail().trim() + " already exists");
         }
 
         String tempPassword = (request.getPassword() != null && !request.getPassword().isBlank())
-                ? request.getPassword().trim()
+                ? checkedPassword(request.getPassword())
                 : generateTemporaryPassword("Mgr");
 
         User user = new User();
@@ -160,7 +161,7 @@ public class AdminService {
     public UserResponse toggleUserStatus(Long userId, boolean active, Authentication authentication) {
         User currentUser = getAuthenticatedUser(authentication);
         if (currentUser.getId().equals(userId)) {
-            throw new RuntimeException("Admin cannot deactivate their own account");
+            throw ApiException.badRequest("Admin cannot deactivate their own account");
         }
 
         User targetUser = userRepository.findById(userId)
@@ -176,7 +177,7 @@ public class AdminService {
                 .orElseThrow(() -> new RuntimeException("User not found"));
 
         String tempPassword = (customPassword != null && !customPassword.isBlank())
-                ? customPassword.trim()
+                ? checkedPassword(customPassword)
                 : generateTemporaryPassword("Reset");
         targetUser.setPassword(passwordEncoder.encode(tempPassword));
         targetUser.setMustChangePassword(true);
@@ -197,7 +198,7 @@ public class AdminService {
     public void deleteUser(Long userId, Authentication authentication) {
         User currentUser = getAuthenticatedUser(authentication);
         if (currentUser.getId().equals(userId)) {
-            throw new RuntimeException("Admin cannot delete their own account");
+            throw ApiException.badRequest("Admin cannot delete their own account");
         }
 
         User targetUser = userRepository.findById(userId)
@@ -248,9 +249,17 @@ public class AdminService {
         return stats;
     }
 
+    private static String checkedPassword(String password) {
+        String trimmed = password.trim();
+        if (trimmed.length() < 6) {
+            throw ApiException.badRequest("Password must be at least 6 characters");
+        }
+        return trimmed;
+    }
+
     private String generateTemporaryPassword(String prefix) {
         StringBuilder sb = new StringBuilder(prefix).append("@");
-        for (int i = 0; i < 6; i++) {
+        for (int i = 0; i < 10; i++) {
             sb.append(CHARS.charAt(RANDOM.nextInt(CHARS.length())));
         }
         return sb.toString();

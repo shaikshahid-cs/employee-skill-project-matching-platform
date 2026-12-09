@@ -2,6 +2,7 @@ package com.employeematching.service;
 
 import com.employeematching.dto.request.ProjectRequest;
 import com.employeematching.entity.Manager;
+import com.employeematching.entity.MatchResult;
 import com.employeematching.entity.Project;
 import com.employeematching.entity.User;
 import com.employeematching.repository.*;
@@ -27,6 +28,8 @@ class ProjectServiceSecurityTest {
     private final ProjectAssignmentRepository projectAssignmentRepository = mock(ProjectAssignmentRepository.class);
     private final SkillRepository skillRepository = mock(SkillRepository.class);
 
+    private final MatchResultRepository matchResultRepository = mock(MatchResultRepository.class);
+
     private ProjectService service;
     private User employeeUser;
     private User ownerUser;
@@ -36,7 +39,8 @@ class ProjectServiceSecurityTest {
     @BeforeEach
     void setUp() {
         service = new ProjectService(projectRepository, managerRepository, userRepository,
-                projectSkillRepository, projectAssignmentRepository, skillRepository);
+                projectSkillRepository, projectAssignmentRepository, skillRepository,
+                matchResultRepository);
 
         employeeUser = user(1L, "emp@test.com", User.Role.EMPLOYEE);
         ownerUser = user(2L, "owner@test.com", User.Role.MANAGER);
@@ -89,5 +93,17 @@ class ProjectServiceSecurityTest {
                 .hasMessageContaining("not authorized");
         assertThatThrownBy(() -> service.getProjectById(100L, auth(employeeUser)))
                 .hasMessageContaining("not authorized");
+    }
+
+    @Test
+    void deletingAProjectRemovesItsMatchResultsFirst() {
+        MatchResult result = new MatchResult();
+        when(matchResultRepository.findByProjectId(100L)).thenReturn(List.of(result));
+
+        service.deleteProject(100L, auth(ownerUser));
+
+        var order = inOrder(matchResultRepository, projectRepository);
+        order.verify(matchResultRepository).deleteAll(List.of(result));
+        order.verify(projectRepository).delete(project);
     }
 }

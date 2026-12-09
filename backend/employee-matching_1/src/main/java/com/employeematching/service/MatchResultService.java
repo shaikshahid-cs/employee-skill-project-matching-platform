@@ -95,10 +95,14 @@ public class MatchResultService {
             throw new RuntimeException("You are not authorized to calculate matches for this project");
         }
 
-        List<Employee> allEmployees = employeeRepository.findAll();
+        // Deactivated accounts can't be staffed, so they are not ranked.
+        List<Employee> activeEmployees = employeeRepository.findAll().stream()
+                .filter(e -> e.getUser() != null && e.getUser().isActive())
+                .toList();
+        Map<Long, List<SkillAlias>> aliasesBySkill = loadAliasesBySkill();
 
-        return allEmployees.stream()
-                .map(employee -> performMatchCalculation(employee, project))
+        return activeEmployees.stream()
+                .map(employee -> performMatchCalculation(employee, project, aliasesBySkill))
                 .sorted((a, b) -> Double.compare(b.getMatchScore(), a.getMatchScore()))
                 .toList();
     }
@@ -116,6 +120,7 @@ public class MatchResultService {
                 .toList();
     }
 
+    @Transactional
     public List<MatchResultResponse> getRecommendedProjectsForEmployee(Authentication authentication) {
         User user = getAuthenticatedUser(authentication);
 
@@ -123,9 +128,10 @@ public class MatchResultService {
                 .orElseThrow(() -> new RuntimeException("Employee profile not found"));
 
         List<Project> openProjects = projectRepository.findByStatus("OPEN");
+        Map<Long, List<SkillAlias>> aliasesBySkill = loadAliasesBySkill();
 
         return openProjects.stream()
-                .map(project -> performMatchCalculation(employee, project))
+                .map(project -> performMatchCalculation(employee, project, aliasesBySkill))
                 .sorted((a, b) -> Double.compare(b.getMatchScore(), a.getMatchScore()))
                 .toList();
     }
@@ -195,6 +201,7 @@ public class MatchResultService {
         return buildExplanationResponse(matchResult);
     }
 
+    @Transactional
     public MatchExplanationResponse getCandidateExplanation(
             Long projectId,
             Long employeeId,
@@ -248,6 +255,21 @@ public class MatchResultService {
 
     @Transactional
     public MatchResultResponse performMatchCalculation(Employee employee, Project project) {
+        return performMatchCalculation(employee, project, loadAliasesBySkill());
+    }
+
+    private Map<Long, List<SkillAlias>> loadAliasesBySkill() {
+        Map<Long, List<SkillAlias>> map = new HashMap<>();
+        for (SkillAlias alias : skillAliasRepository.findAll()) {
+            if (alias.getSkill() != null && alias.getAlias() != null) {
+                map.computeIfAbsent(alias.getSkill().getId(), k -> new ArrayList<>()).add(alias);
+            }
+        }
+        return map;
+    }
+
+    private MatchResultResponse performMatchCalculation(
+            Employee employee, Project project, Map<Long, List<SkillAlias>> aliasesBySkill) {
         List<String> failedMandatoryReasons = new ArrayList<>();
         List<String> strengths = new ArrayList<>();
         List<String> missingOrGaps = new ArrayList<>();
@@ -293,7 +315,7 @@ public class MatchResultService {
 
                 // Check aliases if not found directly
                 if (matchedEs == null) {
-                    List<SkillAlias> aliases = skillAliasRepository.findBySkillId(ps.getSkill().getId());
+                    List<SkillAlias> aliases = aliasesBySkill.getOrDefault(ps.getSkill().getId(), List.of());
                     for (SkillAlias alias : aliases) {
                         if (empSkillByName.containsKey(alias.getAlias().trim().toLowerCase())) {
                             matchedEs = empSkillByName.get(alias.getAlias().trim().toLowerCase());
@@ -357,8 +379,8 @@ public class MatchResultService {
         List<Experience> pastExperiences = experienceRepository.findByEmployeeId(employee.getId());
         double bonusPoints = 2.0; // Baseline
 
-        String reqDomain = project.getRequiredDomain();
-        String reqRole = project.getRequiredRole();
+        String reqDomain = normalizeRequirement(project.getRequiredDomain());
+        String reqRole = normalizeRequirement(project.getRequiredRole());
 
         boolean hasDirectPastExperience = false;
         for (Experience exp : pastExperiences) {
@@ -370,14 +392,16 @@ public class MatchResultService {
             }
         }
 
-        if (hasDirectPastExperience) {
+        if (reqDomain == null && reqRole == null) {
+            bonusPoints = 6.0; // nothing specific required
+        } else if (hasDirectPastExperience) {
             bonusPoints = 6.0;
         } else if (employee.getPrimaryDomain() != null && reqDomain != null && employee.getPrimaryDomain().equalsIgnoreCase(reqDomain)) {
             bonusPoints = 4.0;
         }
 
         double experiencePoints = Math.min(20.0, Math.round((baseExpPoints + bonusPoints) * 100.0) / 100.0);
-        double experienceScore = Math.round((experiencePoints / 20.0) * 100.0) / 100.0;
+        double experienceScore = experiencePoints / 20.0;
 
         if (isExpMandatory && empExpYears < reqExpYears) {
             failedMandatoryReasons.add("[MANDATORY FAILED] Insufficient experience: " + empExpYears + " yrs (Requires min " + reqExpYears + " yrs)");
@@ -462,9 +486,10 @@ public class MatchResultService {
         }
 
         double educationPoints = Math.min(12.0, Math.round((degreeLevelPoints + fieldPoints) * 100.0) / 100.0);
-        double educationScore = Math.round((educationPoints / 12.0) * 100.0) / 100.0;
+        double educationScore = educationPoints / 12.0;
 
-        if (isEduMandatory && empHighestRank < reqRank) {
+        boolean degreeRequired = reqDegree != null && !reqDegree.isBlank();
+        if (isEduMandatory && degreeRequired && empHighestRank < reqRank) {
             failedMandatoryReasons.add("[MANDATORY FAILED] Education level insufficient: Candidate highest degree is below " + reqDegree);
         }
 
@@ -606,12 +631,12 @@ public class MatchResultService {
         matchResult.setMatchScore(finalScore);
         matchResult.setMandatoryPassed(mandatoryPassed);
 
-        matchResult.setSkillsScore(roundScore(skillsScore));
-        matchResult.setExperienceScore(roundScore(experienceScore));
-        matchResult.setRoleScore(roundScore(roleScore));
-        matchResult.setEducationScore(roundScore(educationScore));
-        matchResult.setCertificationScore(roundScore(certificationScore));
-        matchResult.setDomainScore(roundScore(domainScore));
+        matchResult.setSkillsScore(roundRatio(skillsScore));
+        matchResult.setExperienceScore(roundRatio(experienceScore));
+        matchResult.setRoleScore(roundRatio(roleScore));
+        matchResult.setEducationScore(roundRatio(educationScore));
+        matchResult.setCertificationScore(roundRatio(certificationScore));
+        matchResult.setDomainScore(roundRatio(domainScore));
 
         matchResult.setMatchBreakdownJson(breakdownJson);
         matchResult.setGeneratedAt(LocalDateTime.now().toString());
@@ -669,6 +694,18 @@ public class MatchResultService {
             }
         }
         return max;
+    }
+
+    private static double roundRatio(double val) {
+        return Math.round(val * 10000.0) / 10000.0;
+    }
+
+    /** Treats blank values and the old "General" placeholder as "no requirement". */
+    private static String normalizeRequirement(String value) {
+        if (value == null || value.isBlank() || value.trim().equalsIgnoreCase("General")) {
+            return null;
+        }
+        return value.trim();
     }
 
     private double roundScore(double val) {

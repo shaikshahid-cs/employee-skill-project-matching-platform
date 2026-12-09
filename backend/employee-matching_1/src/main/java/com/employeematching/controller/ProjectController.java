@@ -1,5 +1,6 @@
 package com.employeematching.controller;
 
+import com.employeematching.exception.ApiException;
 import com.employeematching.dto.request.ProjectRequest;
 import com.employeematching.dto.response.MatchExplanationResponse;
 import com.employeematching.dto.response.MatchResultResponse;
@@ -79,10 +80,15 @@ public class ProjectController {
             @PathVariable Long id,
             @RequestBody Map<String, Object> payload,
             Authentication authentication) {
-        Long employeeId = Long.valueOf(payload.get("employeeId").toString());
-        String role = payload.get("role") != null 
-                ? (String) payload.get("role") 
-                : (String) payload.get("projectRole");
+        Object rawEmployeeId = payload.get("employeeId");
+        Long employeeId;
+        try {
+            employeeId = Long.valueOf(String.valueOf(rawEmployeeId));
+        } catch (NumberFormatException e) {
+            throw ApiException.badRequest("A valid employeeId is required");
+        }
+        Object rawRole = payload.get("role") != null ? payload.get("role") : payload.get("projectRole");
+        String role = rawRole != null ? rawRole.toString() : null;
         ProjectAssignmentResponse response = projectAssignmentService.assignEmployee(id, employeeId, role, authentication);
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
     }

@@ -2,6 +2,7 @@ package com.employeematching.security;
 
 import com.employeematching.config.SecurityConfig;
 import com.employeematching.entity.User;
+import com.employeematching.exception.ApiException;
 import com.employeematching.repository.UserRepository;
 import com.employeematching.service.*;
 import org.junit.jupiter.api.BeforeEach;
@@ -13,10 +14,12 @@ import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultMatcher;
-import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.test.web.servlet.request.AbstractMockHttpServletRequestBuilder;
 
 import java.util.Optional;
 
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -72,7 +75,7 @@ class SecurityRulesTest {
         return jwtService.generateToken(email, user.getId(), role.name());
     }
 
-    private void expect(MockHttpServletRequestBuilder request, String token, ResultMatcher result) throws Exception {
+    private void expect(AbstractMockHttpServletRequestBuilder<?> request, String token, ResultMatcher result) throws Exception {
         if (token != null) {
             request.header("Authorization", "Bearer " + token);
         }
@@ -170,5 +173,37 @@ class SecurityRulesTest {
         expect(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"email\":\"a@b.com\",\"password\":\"x\"}"), null, status().isOk());
         expect(post("/api/auth/logout"), null, status().isOk());
+    }
+
+    // ---- Errors keep their real status instead of a generic 500 ----
+
+    @Test
+    void wrongCurrentPasswordIs400() throws Exception {
+        doThrow(ApiException.badRequest("Current password is incorrect"))
+                .when(authService).changePassword(any(), any());
+        expect(post("/api/auth/change-password").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"currentPassword\":\"wrong1\",\"newPassword\":\"newpass1\"}"),
+                employee, status().isBadRequest());
+    }
+
+    @Test
+    void deactivatedLoginIs403() throws Exception {
+        when(authService.login(any())).thenThrow(ApiException.forbidden("Your account is currently deactivated."));
+        expect(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"email\":\"a@b.com\",\"password\":\"x\"}"), null, status().isForbidden());
+    }
+
+    @Test
+    void unknownUrlIs404AndMissingUploadIs400() throws Exception {
+        expect(get("/api/manager/does-not-exist"), manager, status().isNotFound());
+        expect(multipart("/api/employee/resume/extract"), employee, status().isBadRequest());
+    }
+
+    @Test
+    void duplicateDataIs409() throws Exception {
+        when(adminService.createEmployee(any()))
+                .thenThrow(new org.springframework.dao.DataIntegrityViolationException("dup"));
+        expect(post("/api/admin/employees").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"email\":\"x@y.com\",\"fullName\":\"X\"}"), admin, status().isConflict());
     }
 }

@@ -1,11 +1,14 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  FolderPlus, AlertCircle, Cpu, UploadCloud, Plus, Trash2,
-  CheckCircle2, Sparkles, ShieldCheck
+  FolderPlus,
+  AlertCircle,
+  Cpu,
+  UploadCloud,
+  Plus,
+  Trash2,
 } from 'lucide-react';
 import Card from '../../components/ui/Card';
-import Badge from '../../components/ui/Badge';
 import Modal from '../../components/Modal';
 import SkillAutocomplete from '../../components/SkillAutocomplete';
 import projectApi from '../../api/projectApi';
@@ -593,9 +596,9 @@ export default function CreateProjectPage() {
                 Extracted Proposal Preview
               </h4>
               <p style={{ fontSize: '0.825rem', color: 'var(--text-muted)' }}><strong>Title:</strong> {jdPreview.title}</p>
-              <p style={{ fontSize: '0.825rem', color: 'var(--text-muted)' }}><strong>Role:</strong> {jdPreview.requiredRole}</p>
-              <p style={{ fontSize: '0.825rem', color: 'var(--text-muted)' }}><strong>Domain:</strong> {jdPreview.requiredDomain}</p>
-              <p style={{ fontSize: '0.825rem', color: 'var(--text-muted)' }}><strong>Min Experience:</strong> {jdPreview.minExperienceYears} yrs</p>
+              <p style={{ fontSize: '0.825rem', color: 'var(--text-muted)' }}><strong>Role:</strong> {jdPreview.requiredRole || 'Not stated'}</p>
+              <p style={{ fontSize: '0.825rem', color: 'var(--text-muted)' }}><strong>Domain:</strong> {jdPreview.requiredDomain || 'Not stated'}</p>
+              <p style={{ fontSize: '0.825rem', color: 'var(--text-muted)' }}><strong>Min Experience:</strong> {jdPreview.minExperienceYears != null ? `${jdPreview.minExperienceYears} yrs` : 'Not stated'}</p>
               <p style={{ fontSize: '0.825rem', color: 'var(--text-muted)' }}><strong>Degree:</strong> {jdPreview.requiredDegreeLevel} in {jdPreview.requiredDegreeField}</p>
               <p style={{ fontSize: '0.825rem', color: 'var(--text-muted)' }}><strong>Skills:</strong> {jdPreview.skills?.map(s => s.skillName).join(', ')}</p>
 

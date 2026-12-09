@@ -20,6 +20,7 @@ public class ProjectService {
     private final ProjectSkillRepository projectSkillRepository;
     private final ProjectAssignmentRepository projectAssignmentRepository;
     private final SkillRepository skillRepository;
+    private final MatchResultRepository matchResultRepository;
 
     public ProjectService(
             ProjectRepository projectRepository,
@@ -27,13 +28,15 @@ public class ProjectService {
             UserRepository userRepository,
             ProjectSkillRepository projectSkillRepository,
             ProjectAssignmentRepository projectAssignmentRepository,
-            SkillRepository skillRepository) {
+            SkillRepository skillRepository,
+            MatchResultRepository matchResultRepository) {
         this.projectRepository = projectRepository;
         this.managerRepository = managerRepository;
         this.userRepository = userRepository;
         this.projectSkillRepository = projectSkillRepository;
         this.projectAssignmentRepository = projectAssignmentRepository;
         this.skillRepository = skillRepository;
+        this.matchResultRepository = matchResultRepository;
     }
 
     @Transactional
@@ -160,6 +163,8 @@ public class ProjectService {
             throw new RuntimeException("You are not authorized to delete this project");
         }
 
+        // match_result rows reference the project, so they must go first.
+        matchResultRepository.deleteAll(matchResultRepository.findByProjectId(id));
         projectSkillRepository.deleteByProjectId(id);
         projectAssignmentRepository.findByProjectId(id).forEach(projectAssignmentRepository::delete);
         projectRepository.delete(project);
@@ -180,16 +185,17 @@ public class ProjectService {
         if (request.getWorkMode() != null) {
             project.setWorkMode(request.getWorkMode());
         }
-        project.setRequiredRole(request.getRequiredRole() != null ? request.getRequiredRole().trim() : "Software Engineer");
+        // Blank means "no requirement": don't invent a role or domain the scorer would then enforce.
+        project.setRequiredRole(blankToNull(request.getRequiredRole()));
         project.setRoleMandatory(request.isRoleMandatory());
-        project.setRequiredDomain(request.getRequiredDomain() != null ? request.getRequiredDomain().trim() : "General");
+        project.setRequiredDomain(blankToNull(request.getRequiredDomain()));
         project.setDomainMandatory(request.isDomainMandatory());
         project.setMinExperienceYears(request.getMinExperienceYears() != null ? request.getMinExperienceYears() : 0.0);
         project.setExperienceMandatory(request.isExperienceMandatory());
-        project.setRequiredDegreeLevel(request.getRequiredDegreeLevel());
-        project.setRequiredDegreeField(request.getRequiredDegreeField());
+        project.setRequiredDegreeLevel(blankToNull(request.getRequiredDegreeLevel()));
+        project.setRequiredDegreeField(blankToNull(request.getRequiredDegreeField()));
         project.setEducationMandatory(request.isEducationMandatory());
-        project.setRequiredCertification(request.getRequiredCertification());
+        project.setRequiredCertification(blankToNull(request.getRequiredCertification()));
         project.setCertificationMandatory(request.isCertificationMandatory());
     }
 
@@ -206,6 +212,10 @@ public class ProjectService {
                     m.setUser(user);
                     return managerRepository.save(m);
                 });
+    }
+
+    private static String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
     }
 
     private User getAuthenticatedUser(Authentication authentication) {

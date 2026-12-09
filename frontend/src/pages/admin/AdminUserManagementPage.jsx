@@ -1,7 +1,16 @@
 import { useState, useEffect } from 'react';
 import {
-  Search, Filter, Inbox, Eye, AlertCircle, Shield, UserPlus,
-  Key, Power, Trash2, CheckCircle2, Copy
+  Search,
+  Filter,
+  Inbox,
+  AlertCircle,
+  Shield,
+  UserPlus,
+  Key,
+  Power,
+  Trash2,
+  CheckCircle2,
+  Copy,
 } from 'lucide-react';
 import Card from '../../components/ui/Card';
 import Badge from '../../components/ui/Badge';
@@ -51,21 +60,26 @@ export default function AdminUserManagementPage() {
   const [newPassword, setNewPassword] = useState('');
   const [formSubmitting, setFormSubmitting] = useState(false);
 
-  const fetchUsers = async () => {
-    try {
-      setLoading(true);
-      const data = await adminApi.getAllUsers();
-      setUsers(Array.isArray(data) ? data : []);
-    } catch (err) {
-      setError(err?.response?.data?.message || err.message || 'Failed to retrieve user directory.');
-    } finally {
-      setLoading(false);
-    }
-  };
+  // Bumped after every change to reload the list.
+  const [reloadKey, setReloadKey] = useState(0);
+  const reload = () => setReloadKey((k) => k + 1);
 
   useEffect(() => {
-    fetchUsers();
-  }, []);
+    let cancelled = false;
+    adminApi.getAllUsers()
+      .then((data) => {
+        if (!cancelled) setUsers(Array.isArray(data) ? data : []);
+      })
+      .catch((err) => {
+        if (!cancelled) setError(err?.response?.data?.message || err.message || 'Failed to retrieve user directory.');
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [reloadKey]);
 
   const handleCreateEmployee = async (e) => {
     e.preventDefault();
@@ -82,7 +96,7 @@ export default function AdminUserManagementPage() {
       });
       setIsCredentialModalOpen(true);
       setSuccessMsg(`Employee account for ${empForm.fullName} created successfully.`);
-      fetchUsers();
+      reload();
       // Reset form
       setEmpForm({
         fullName: '',
@@ -118,7 +132,7 @@ export default function AdminUserManagementPage() {
       });
       setIsCredentialModalOpen(true);
       setSuccessMsg(`Manager account for ${mgrForm.fullName} created successfully.`);
-      fetchUsers();
+      reload();
       setMgrForm({
         fullName: '',
         email: '',
@@ -138,7 +152,7 @@ export default function AdminUserManagementPage() {
       setError('');
       await adminApi.toggleUserStatus(user.id, !user.active);
       setSuccessMsg(`User ${user.name} status updated.`);
-      fetchUsers();
+      reload();
     } catch (err) {
       setError(err?.response?.data?.message || err.message || 'Failed to update user status');
     }
@@ -146,26 +160,27 @@ export default function AdminUserManagementPage() {
 
   const handleOpenResetModal = (user) => {
     setSelectedUser(user);
-    setNewPassword('Welcome@' + Math.floor(1000 + Math.random() * 9000));
+    // Blank = the server generates a strong one-time password.
+    setNewPassword('');
     setIsResetModalOpen(true);
   };
 
   const handleResetPassword = async (e) => {
     e.preventDefault();
-    if (!selectedUser || !newPassword) return;
+    if (!selectedUser) return;
     setFormSubmitting(true);
     try {
-      await adminApi.resetPassword(selectedUser.id, newPassword);
+      const result = await adminApi.resetPassword(selectedUser.id, newPassword.trim() || undefined);
       setIsResetModalOpen(false);
       setCreatedCredential({
         name: selectedUser.name,
         email: selectedUser.email,
-        password: newPassword,
+        password: result?.temporaryPassword || newPassword,
         role: selectedUser.role,
       });
       setIsCredentialModalOpen(true);
       setSuccessMsg(`Password reset for ${selectedUser.name}.`);
-      fetchUsers();
+      reload();
     } catch (err) {
       setError(err?.response?.data?.message || err.message || 'Failed to reset password');
     } finally {
@@ -181,7 +196,7 @@ export default function AdminUserManagementPage() {
       setError('');
       await adminApi.deleteUser(user.id);
       setSuccessMsg(`User ${user.name} deleted.`);
-      fetchUsers();
+      reload();
     } catch (err) {
       setError(err?.response?.data?.message || err.message || 'Failed to delete user');
     }
@@ -633,11 +648,12 @@ export default function AdminUserManagementPage() {
             </p>
 
             <div>
-              <label className="form-label">New Temporary Password *</label>
+              <label className="form-label">New Temporary Password (optional)</label>
               <input
                 type="text"
                 className="form-input"
-                required
+                minLength={6}
+                placeholder="Leave blank to generate a strong password"
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
               />

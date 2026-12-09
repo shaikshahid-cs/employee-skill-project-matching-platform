@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Save, AlertCircle, CheckCircle2, User, Calendar, MapPin, Phone, Briefcase, Award } from 'lucide-react';
+import { Save, AlertCircle, CheckCircle2 } from 'lucide-react';
 import Card from '../../components/ui/Card';
 import employeeApi from '../../api/employeeApi';
 

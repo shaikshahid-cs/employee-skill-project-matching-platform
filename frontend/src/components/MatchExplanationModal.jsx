@@ -2,8 +2,11 @@ import { useState, useEffect } from 'react';
 import Modal from './Modal';
 import Badge from './ui/Badge';
 import {
-  CheckCircle2, AlertCircle, UserCheck, Briefcase, Award,
-  Clock, ShieldAlert, Sparkles, AlertTriangle
+  CheckCircle2,
+  AlertCircle,
+  UserCheck,
+  Briefcase,
+  AlertTriangle,
 } from 'lucide-react';
 import matchingApi from '../api/matchingApi';
 
@@ -15,42 +18,45 @@ export default function MatchExplanationModal({
   employeeId,
   explanation: initialExplanation,
 }) {
-  const [data, setData] = useState(initialExplanation || null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
+  // Each fetched result is tagged with the request it answers, so reopening the modal
+  // for another candidate never shows the previous candidate's breakdown, and a slow
+  // earlier response can't overwrite a newer one.
+  const requestKey = isOpen && !initialExplanation && ((projectId && employeeId) || matchResultId)
+    ? `${projectId}|${employeeId}|${matchResultId}`
+    : null;
+  const [result, setResult] = useState({ key: null, data: null, error: '' });
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!requestKey) return undefined;
+    let cancelled = false;
 
-    if (initialExplanation) {
-      setData(initialExplanation);
-      return;
-    }
+    const request = projectId && employeeId
+      ? matchingApi.getCandidateExplanation(projectId, employeeId)
+      : matchingApi.getMatchExplanation(matchResultId);
 
-    const fetchExplanation = async () => {
-      try {
-        setLoading(true);
-        setError('');
-        let res = null;
-
-        if (projectId && employeeId) {
-          res = await matchingApi.getCandidateExplanation(projectId, employeeId);
-        } else if (matchResultId) {
-          res = await matchingApi.getMatchExplanation(matchResultId);
+    request
+      .then((res) => {
+        if (!cancelled) setResult({ key: requestKey, data: res || null, error: '' });
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setResult({
+            key: requestKey,
+            data: null,
+            error: err?.response?.data?.message || err.message || 'Failed to retrieve match breakdown.',
+          });
         }
+      });
 
-        if (res) {
-          setData(res);
-        }
-      } catch (err) {
-        setError(err?.response?.data?.message || err.message || 'Failed to retrieve match breakdown.');
-      } finally {
-        setLoading(false);
-      }
+    return () => {
+      cancelled = true;
     };
+  }, [requestKey, projectId, employeeId, matchResultId]);
 
-    fetchExplanation();
-  }, [isOpen, matchResultId, projectId, employeeId, initialExplanation]);
+  const isCurrent = result.key === requestKey;
+  const data = initialExplanation || (isCurrent ? result.data : null);
+  const error = !initialExplanation && isCurrent ? result.error : '';
+  const loading = requestKey !== null && !isCurrent;
 
   if (!isOpen) return null;
 

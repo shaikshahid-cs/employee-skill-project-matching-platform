@@ -6,13 +6,12 @@ import {
   GraduationCap,
   FileText,
   Compass,
-  CheckCircle,
   Zap,
   FolderPlus,
   Briefcase,
   Users,
   LogOut,
-  X
+  X,
 } from 'lucide-react';
 import { useAuth } from '../context/useAuth';
 

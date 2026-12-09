@@ -1,5 +1,6 @@
 package com.employeematching.service;
 
+import com.employeematching.exception.ApiException;
 import com.employeematching.dto.request.ChangePasswordRequest;
 import com.employeematching.dto.request.LoginRequest;
 import com.employeematching.dto.response.LoginResponse;
@@ -27,15 +28,18 @@ public class AuthService {
     }
 
     public LoginResponse login(LoginRequest request) {
-        User user = userRepository.findByEmail(request.getEmail())
-                .orElseThrow(() -> new RuntimeException("Invalid email or password"));
+        String email = request.getEmail() == null ? "" : request.getEmail().trim().toLowerCase();
+        User user = userRepository.findByEmail(email)
+                .orElseThrow(() -> ApiException.badRequest("Invalid email or password"));
 
-        if (!user.isActive()) {
-            throw new RuntimeException("Your account is currently deactivated. Please contact an administrator.");
+        // Check the password first so the deactivated message never reveals
+        // which accounts exist to someone who doesn't know the password.
+        if (!passwordEncoder.matches(request.getPassword(), user.getPassword())) {
+            throw ApiException.badRequest("Invalid email or password");
         }
 
-        if (!passwordEncoder.matches(request.getPassword(), user.getPassword())) {
-            throw new RuntimeException("Invalid email or password");
+        if (!user.isActive()) {
+            throw ApiException.forbidden("Your account is currently deactivated. Please contact an administrator.");
         }
 
         String token = jwtService.generateToken(
@@ -58,11 +62,11 @@ public class AuthService {
         User user = getAuthenticatedUser(authentication);
 
         if (!passwordEncoder.matches(request.getCurrentPassword(), user.getPassword())) {
-            throw new RuntimeException("Current password is incorrect");
+            throw ApiException.badRequest("Current password is incorrect");
         }
 
         if (request.getNewPassword().equals(request.getCurrentPassword())) {
-            throw new RuntimeException("New password must be different from current password");
+            throw ApiException.badRequest("New password must be different from current password");
         }
 
         user.setPassword(passwordEncoder.encode(request.getNewPassword()));
